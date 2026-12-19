@@ -47,6 +47,9 @@ test('Light Spatial Glass UI components render cleanly', async () => {
   const { ProjectList } = await importTsxModule('src/components/projects/ProjectList.tsx');
   const { Header } = await importTsxModule('src/components/layout/Header.tsx');
   const { SettingsView } = await importTsxModule('src/components/settings/SettingsView.tsx');
+  const { ResearchView } = await importTsxModule('src/components/research/ResearchView.tsx');
+  const { VoiceStudioView } = await importTsxModule('src/components/voice/VoiceStudioView.tsx');
+  const { ActionLogView } = await importTsxModule('src/components/actions/ActionLogView.tsx');
 
   const islandHtml = ReactDOMServer.renderToStaticMarkup(React.createElement(DynamicIsland, {}));
   assert.ok(islandHtml.includes('Ready'), 'Collapsed DynamicIsland should display Ready status');
@@ -136,6 +139,21 @@ test('Light Spatial Glass UI components render cleanly', async () => {
     })
   );
   assert.ok(settingsHtml.includes('Configurable Safety Limits'), 'SettingsView should render Safety Limits');
+  assert.ok(settingsHtml.includes('Local AI Speed Benchmarks'), 'SettingsView should mount AiBenchmarksAndRoutingCard');
+  assert.ok(settingsHtml.includes('AI Task Assignment'), 'SettingsView should render AI Task Assignment');
+
+  const researchHtml = ReactDOMServer.renderToStaticMarkup(React.createElement(ResearchView, {}));
+  assert.ok(researchHtml.includes('Permissioned Legal'), 'ResearchView should render header');
+  assert.ok(researchHtml.includes('Free Online APIs Hub'), 'ResearchView should render Free Online APIs Hub');
+
+  const voiceHtml = ReactDOMServer.renderToStaticMarkup(
+    React.createElement(VoiceStudioView, { onSendToChat: () => {} })
+  );
+  assert.ok(voiceHtml.includes('Voice Studio'), 'VoiceStudioView should render header');
+  assert.ok(voiceHtml.includes('Start Listening'), 'VoiceStudioView should render Voice controls');
+
+  const actionLogHtml = ReactDOMServer.renderToStaticMarkup(React.createElement(ActionLogView, { embedded: true }));
+  assert.ok(actionLogHtml.includes('Level 2 Action Log'), 'ActionLogView should render embedded audit log');
 });
 
 test('api.ts attaches X-NEXUS-Token and enforces user_typed / shutdown headers', async () => {

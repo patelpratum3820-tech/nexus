@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Activity, CheckCircle2, Play, RotateCcw, ShieldCheck } from 'lucide-react';
 import { ActionLogEntry, RoutineItem } from '../../types';
+import { ActionLogView } from './ActionLogView';
 
 interface ActionsTimelineViewProps {
   actions: ActionLogEntry[];
@@ -143,6 +144,11 @@ export const ActionsTimelineView: React.FC<ActionsTimelineViewProps> = ({
               </div>
             ))}
           </div>
+        </div>
+
+        {/* Backend Level 2 Action Log & Allowlist */}
+        <div className="pt-2 border-t border-black/[0.06]">
+          <ActionLogView embedded />
         </div>
       </div>
     </div>

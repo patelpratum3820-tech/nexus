@@ -9,6 +9,7 @@ interface LiquidAcousticRibbonProps {
   /** Enable real microphone Web Audio reactivity when active */
   useLiveMic?: boolean;
   size?: 'island' | 'composer' | 'studio';
+  variant?: 'dark' | 'light';
   className?: string;
 }
 
@@ -24,6 +25,7 @@ export const LiquidAcousticRibbon: React.FC<LiquidAcousticRibbonProps> = ({
   audioLevel,
   useLiveMic = true,
   size = 'studio',
+  variant = 'dark',
   className = '',
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -129,11 +131,18 @@ export const LiquidAcousticRibbon: React.FC<LiquidAcousticRibbonProps> = ({
 
       ctx.clearRect(0, 0, w, h);
 
-      const strands = [
-        { freq: 2.1, speed: 1.0, ampScale: 1.0, alpha: active ? 0.92 : 0.45, width: size === 'studio' ? 2.0 : 1.5, color: '#7DD3FC' },
-        { freq: 3.0, speed: -0.75, ampScale: 0.72, alpha: active ? 0.72 : 0.22, width: size === 'studio' ? 1.5 : 1.15, color: '#38BDF8' },
-        { freq: 1.6, speed: 0.55, ampScale: 0.52, alpha: active ? 0.58 : 0.18, width: 1.0, color: '#E0F2FE' },
-      ];
+      const strands =
+        variant === 'light'
+          ? [
+              { freq: 2.1, speed: 1.0, ampScale: 1.0, alpha: active ? 0.92 : 0.42, width: size === 'studio' ? 2.2 : 1.5, color: '#0071A4' },
+              { freq: 3.0, speed: -0.75, ampScale: 0.72, alpha: active ? 0.78 : 0.25, width: size === 'studio' ? 1.6 : 1.15, color: '#0EA5E9' },
+              { freq: 1.6, speed: 0.55, ampScale: 0.52, alpha: active ? 0.6 : 0.2, width: 1.1, color: '#6366F1' },
+            ]
+          : [
+              { freq: 2.1, speed: 1.0, ampScale: 1.0, alpha: active ? 0.92 : 0.45, width: size === 'studio' ? 2.0 : 1.5, color: '#7DD3FC' },
+              { freq: 3.0, speed: -0.75, ampScale: 0.72, alpha: active ? 0.72 : 0.22, width: size === 'studio' ? 1.5 : 1.15, color: '#38BDF8' },
+              { freq: 1.6, speed: 0.55, ampScale: 0.52, alpha: active ? 0.58 : 0.18, width: 1.0, color: '#E0F2FE' },
+            ];
 
       strands.forEach((strand, idx) => {
         ctx.save();
@@ -153,11 +162,19 @@ export const LiquidAcousticRibbon: React.FC<LiquidAcousticRibbonProps> = ({
         }
 
         const grad = ctx.createLinearGradient(0, 0, w, 0);
-        grad.addColorStop(0, 'rgba(56, 189, 248, 0)');
-        grad.addColorStop(0.2, strand.color);
-        grad.addColorStop(0.5, '#E0F2FE');
-        grad.addColorStop(0.8, strand.color);
-        grad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+        if (variant === 'light') {
+          grad.addColorStop(0, 'rgba(0, 113, 164, 0)');
+          grad.addColorStop(0.2, strand.color);
+          grad.addColorStop(0.5, '#38BDF8');
+          grad.addColorStop(0.8, strand.color);
+          grad.addColorStop(1, 'rgba(0, 113, 164, 0)');
+        } else {
+          grad.addColorStop(0, 'rgba(56, 189, 248, 0)');
+          grad.addColorStop(0.2, strand.color);
+          grad.addColorStop(0.5, '#E0F2FE');
+          grad.addColorStop(0.8, strand.color);
+          grad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+        }
 
         ctx.strokeStyle = grad;
         ctx.globalAlpha = strand.alpha;
@@ -184,7 +201,7 @@ export const LiquidAcousticRibbon: React.FC<LiquidAcousticRibbonProps> = ({
       micStream?.getTracks().forEach((t) => t.stop());
       audioCtx?.close().catch(() => {});
     };
-  }, [active, useLiveMic, size, dimensions.width, dimensions.height]);
+  }, [active, useLiveMic, size, variant, dimensions.width, dimensions.height]);
 
   return (
     <canvas

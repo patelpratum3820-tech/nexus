@@ -109,16 +109,16 @@ export const AiBenchmarksAndRoutingCard: React.FC<Props> = ({ metrics }) => {
   const tierLabel = metrics.hardware_tier_label || autoSnapshot.hardware_tier_label || 'Adaptive Hardware';
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {/* PC AI Speed Benchmarks */}
-      <div className="bg-surface-elevated/80 border border-surface-border rounded-2xl p-6 space-y-4">
+      <div className="glint-card rounded-2xl bg-white/80 border border-white p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-sm font-semibold text-nexus-text flex items-center gap-2">
-              <Gauge className="w-4 h-4 text-cyan-300" />
+            <h3 className="text-sm font-semibold text-ink flex items-center gap-2">
+              <Gauge className="w-4 h-4 text-icy-deep" />
               <span>Local AI Speed Benchmarks (On-Demand)</span>
-            </h2>
-            <p className="text-[11.5px] text-nexus-muted mt-0.5">
+            </h3>
+            <p className="text-xs text-ink-muted mt-0.5">
               Test how fast each downloaded model runs on your hardware ({tierLabel}). Runs only when you click.
             </p>
           </div>
@@ -127,7 +127,7 @@ export const AiBenchmarksAndRoutingCard: React.FC<Props> = ({ metrics }) => {
             type="button"
             onClick={() => void handleRunBenchmarks()}
             disabled={runningAll || runningModel !== null || installedChatModels.length === 0}
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/40 text-xs font-semibold text-cyan-100 disabled:opacity-40 transition-colors"
+            className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-obsidian hover:bg-obsidian/90 text-xs font-semibold text-white disabled:opacity-40 transition-colors"
           >
             {runningAll ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
             <span>{runningAll ? 'Benchmarking PC...' : 'Run All Benchmarks on My PC'}</span>
@@ -136,10 +136,10 @@ export const AiBenchmarksAndRoutingCard: React.FC<Props> = ({ metrics }) => {
 
         {statusNotice && (
           <div
-            className={`px-3 py-2 rounded-xl border text-xs flex items-center gap-2 ${
+            className={`px-3.5 py-2.5 rounded-xl border text-xs flex items-center gap-2 ${
               statusNotice.isError
-                ? 'bg-red-500/10 border-red-500/30 text-red-200'
-                : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
+                ? 'bg-red-50 border-red-200 text-red-700'
+                : 'bg-emerald-50 border-emerald-200 text-emerald-800'
             }`}
           >
             <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
@@ -148,11 +148,11 @@ export const AiBenchmarksAndRoutingCard: React.FC<Props> = ({ metrics }) => {
         )}
 
         {installedChatModels.length === 0 ? (
-          <div className="p-4 rounded-xl bg-obsidian-300/60 border border-surface-border text-xs text-nexus-muted">
-            No downloaded chat models detected yet. Place `.gguf` files in `backend/models/` or install via Ollama.
+          <div className="p-4 rounded-xl bg-white/75 border border-black/[0.08] text-xs text-ink-muted">
+            No downloaded chat models detected yet. Start local backend or place `.gguf` files in `backend/models/` / install via Ollama.
           </div>
         ) : (
-          <div className="divide-y divide-white/5 rounded-xl border border-surface-border bg-obsidian-300/60 overflow-hidden">
+          <div className="divide-y divide-black/[0.06] rounded-xl border border-black/[0.08] bg-white/75 overflow-hidden">
             {installedChatModels.map((m) => {
               const bm = benchmarks[m.name];
               const isBusy = runningAll || runningModel === m.name;
@@ -160,22 +160,22 @@ export const AiBenchmarksAndRoutingCard: React.FC<Props> = ({ metrics }) => {
                 <div key={m.name} className="p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
                   <div className="space-y-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-semibold text-nexus-text">{m.display_name}</span>
+                      <span className="font-semibold text-ink">{m.display_name}</span>
                       {m.size_gb != null && (
-                        <span className="font-mono text-[10.5px] px-1.5 py-0.5 rounded bg-white/5 text-slate-400">
+                        <span className="font-mono text-[10.5px] px-2 py-0.5 rounded-full bg-black/[0.05] text-ink-muted">
                           {m.size_gb} GB
                         </span>
                       )}
                       {(m.capabilities || []).map((cap) => (
                         <span
                           key={cap}
-                          className="text-[10px] px-1.5 py-0.5 rounded bg-violet-500/10 border border-violet-500/20 text-violet-200"
+                          className="text-[10px] px-2 py-0.5 rounded-full bg-sky-100/80 border border-sky-200 text-sky-900"
                         >
                           {cap}
                         </span>
                       ))}
                     </div>
-                    <p className="text-[11px] text-nexus-muted font-mono truncate">{m.name}</p>
+                    <p className="text-[11px] text-ink-subtle font-mono truncate">{m.name}</p>
                   </div>
 
                   <div className="flex items-center gap-3 shrink-0">
@@ -183,33 +183,33 @@ export const AiBenchmarksAndRoutingCard: React.FC<Props> = ({ metrics }) => {
                       bm.status === 'ok' ? (
                         <div className="text-right">
                           <div className="flex items-center gap-1.5 justify-end">
-                            <span className="font-mono font-semibold text-emerald-300">
+                            <span className="font-mono font-semibold text-emerald-700">
                               {bm.tokens_per_second} tok/s
                             </span>
                             {bm.is_mock && (
-                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-200">
+                              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800">
                                 Mock
                               </span>
                             )}
                           </div>
-                          <span className="text-[10.5px] text-slate-400 font-mono">
+                          <span className="text-[10.5px] text-ink-subtle font-mono">
                             {bm.elapsed_ms} ms · {bm.eval_count} tok
                           </span>
                         </div>
                       ) : (
-                        <span className="text-[11px] text-amber-300 max-w-[180px] truncate" title={bm.error}>
+                        <span className="text-[11px] text-amber-700 max-w-[180px] truncate" title={bm.error}>
                           {bm.error || bm.status}
                         </span>
                       )
                     ) : (
-                      <span className="text-[11px] text-slate-500">Not tested yet</span>
+                      <span className="text-[11px] text-ink-subtle">Not tested yet</span>
                     )}
 
                     <button
                       type="button"
                       onClick={() => void handleRunBenchmarks(m.name)}
                       disabled={isBusy || runningModel !== null || runningAll}
-                      className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] text-slate-200 disabled:opacity-40"
+                      className="px-3 py-1.5 rounded-full bg-white hover:bg-black/[0.04] border border-black/10 text-[11px] font-medium text-ink disabled:opacity-40"
                     >
                       {runningModel === m.name ? 'Testing...' : 'Benchmark'}
                     </button>
@@ -222,27 +222,27 @@ export const AiBenchmarksAndRoutingCard: React.FC<Props> = ({ metrics }) => {
       </div>
 
       {/* Task-to-Model Assignment (Auto Criteria vs Manual) */}
-      <div className="bg-surface-elevated/80 border border-surface-border rounded-2xl p-6 space-y-4">
+      <div className="glint-card rounded-2xl bg-white/80 border border-white p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-sm font-semibold text-nexus-text flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-lavender" />
+            <h3 className="text-sm font-semibold text-ink flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-icy-deep" />
               <span>AI Task Assignment</span>
-            </h2>
-            <p className="text-[11.5px] text-nexus-muted mt-0.5">
-              Assign specific models for Coding, Reasoning, Quick Prompts, and General Chat — or let NEXUS choose strictly by specialty criteria &amp; benchmark speed (never random).
+            </h3>
+            <p className="text-xs text-ink-muted mt-0.5">
+              Assign specific models for Coding, Reasoning, Quick Prompts, and General Chat — or let NEXUS choose strictly by specialty criteria &amp; benchmark speed.
             </p>
           </div>
 
-          <div className="flex items-center gap-1.5 bg-obsidian-300 p-1 rounded-xl border border-surface-border text-xs">
+          <div className="flex items-center gap-1 bg-black/[0.05] p-1 rounded-full text-xs">
             <button
               type="button"
               onClick={() => void handleSaveModeOrAssignments('auto')}
               disabled={savingAssign}
-              className={`px-3 py-1 rounded-lg font-medium transition-colors ${
+              className={`px-3 py-1 rounded-full font-medium transition-colors ${
                 mode === 'auto'
-                  ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-500/40'
-                  : 'text-slate-400 hover:text-slate-200'
+                  ? 'bg-obsidian text-white shadow-sm'
+                  : 'text-ink-muted hover:text-ink'
               }`}
             >
               Auto (By Results)
@@ -251,10 +251,10 @@ export const AiBenchmarksAndRoutingCard: React.FC<Props> = ({ metrics }) => {
               type="button"
               onClick={() => setMode('manual')}
               disabled={savingAssign}
-              className={`px-3 py-1 rounded-lg font-medium transition-colors ${
+              className={`px-3 py-1 rounded-full font-medium transition-colors ${
                 mode === 'manual'
-                  ? 'bg-violet-500/20 text-violet-200 border border-violet-500/40'
-                  : 'text-slate-400 hover:text-slate-200'
+                  ? 'bg-obsidian text-white shadow-sm'
+                  : 'text-ink-muted hover:text-ink'
               }`}
             >
               Manual
@@ -262,7 +262,7 @@ export const AiBenchmarksAndRoutingCard: React.FC<Props> = ({ metrics }) => {
           </div>
         </div>
 
-        <div className="space-y-3">
+        <div className="space-y-2.5">
           {taskDefs.map((tdef) => {
             const currentVal =
               mode === 'auto'
@@ -276,16 +276,16 @@ export const AiBenchmarksAndRoutingCard: React.FC<Props> = ({ metrics }) => {
             return (
               <div
                 key={tdef.task}
-                className="p-3.5 rounded-xl bg-obsidian-300/70 border border-surface-border flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                className="p-3.5 rounded-xl bg-white/75 border border-black/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
               >
                 <div className="space-y-0.5 min-w-0 flex-1">
-                  <div className="text-xs font-semibold text-nexus-text flex items-center gap-1.5">
-                    <Cpu className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+                  <div className="text-xs font-semibold text-ink flex items-center gap-1.5">
+                    <Cpu className="w-3.5 h-3.5 text-icy-deep shrink-0" />
                     <span>{tdef.label}</span>
                   </div>
-                  <p className="text-[11px] text-nexus-muted">{tdef.criteria}</p>
+                  <p className="text-[11px] text-ink-muted">{tdef.criteria}</p>
                   {rowReason && (
-                    <p className="text-[10.5px] text-emerald-300/90 font-mono truncate" title={rowReason}>
+                    <p className="text-[10.5px] text-emerald-700 font-mono truncate" title={rowReason}>
                       {rowReason}
                     </p>
                   )}
@@ -295,7 +295,7 @@ export const AiBenchmarksAndRoutingCard: React.FC<Props> = ({ metrics }) => {
                   value={currentVal}
                   disabled={mode === 'auto' || savingAssign}
                   onChange={(e) => setAssignments((prev) => ({ ...prev, [tdef.task]: e.target.value }))}
-                  className="bg-[#0B0D12] border border-white/15 rounded-lg px-3 py-1.5 text-xs text-slate-100 disabled:opacity-70 min-w-[200px]"
+                  className="bg-white border border-black/10 rounded-full px-3 py-1.5 text-xs text-ink disabled:opacity-70 min-w-[200px] focus:outline-none focus:border-obsidian"
                 >
                   {installedChatModels.map((m) => (
                     <option key={m.name} value={m.name}>
@@ -314,7 +314,7 @@ export const AiBenchmarksAndRoutingCard: React.FC<Props> = ({ metrics }) => {
               type="button"
               onClick={() => void handleSaveModeOrAssignments('manual')}
               disabled={savingAssign}
-              className="px-4 py-2 rounded-xl bg-lavender text-obsidian-400 font-semibold text-xs hover:bg-lavender-light transition-all disabled:opacity-40"
+              className="px-4 py-2 rounded-full bg-obsidian hover:bg-obsidian/90 text-white font-semibold text-xs transition-all disabled:opacity-40"
             >
               {savingAssign ? 'Saving...' : 'Save Task Assignments'}
             </button>

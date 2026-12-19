@@ -60,30 +60,29 @@ export const VoiceStudioView: React.FC<VoiceStudioViewProps> = ({
           </div>
         </div>
 
-        {/* Central Obsidian Voice Stage */}
+        {/* Central Light Spatial Glass Voice Stage */}
         <div
           style={{ '--stagger-i': 1 } as React.CSSProperties}
-          className="content-cascade obsidian-glow-border rounded-[26px] shadow-[0_20px_44px_-14px_rgba(17,19,23,0.38)]"
+          className="content-cascade glint-card rounded-[26px] border border-white bg-gradient-to-br from-white/90 via-sky-50/70 to-white/85 shadow-[0_18px_40px_-14px_rgba(17,19,23,0.12),inset_0_1px_0_rgba(255,255,255,0.95)] p-8 flex flex-col items-center justify-center gap-6 min-h-[286px]"
         >
-          <div className="obsidian-glow-inner p-8 flex flex-col items-center justify-center gap-6 min-h-[286px]">
-          <div className="flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 border border-white/10 text-[11px] text-white/80">
-            <span className={`w-2 h-2 rounded-full ${isListening ? 'bg-icy' : 'bg-white/40'}`} />
+          <div className="flex items-center gap-2 px-3 py-1 rounded-full bg-white/90 border border-black/[0.08] text-[11px] font-medium text-ink shadow-sm">
+            <span className={`w-2 h-2 rounded-full ${isListening ? 'bg-sky-500 animate-pulse' : 'bg-ink-subtle/50'}`} />
             <span>{isListening ? 'Voice Capture Active' : 'Standby'}</span>
           </div>
 
-          <LiquidAcousticRibbon size="studio" active={isListening} intensity={0.9} />
+          <LiquidAcousticRibbon size="studio" variant="light" active={isListening} intensity={0.9} />
 
           <div className="max-w-xl text-center space-y-2">
-            <p className="text-sm font-medium voice-shimmer-text leading-relaxed">{transcript}</p>
+            <p className="text-sm font-medium text-ink leading-relaxed">{transcript}</p>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 flex-wrap justify-center">
             <button
               onClick={toggleVoice}
-              className={`px-5 py-2.5 rounded-full text-xs font-semibold flex items-center gap-2 ${
+              className={`px-5 py-2.5 rounded-full text-xs font-semibold flex items-center gap-2 transition-all ${
                 isListening
-                  ? 'bg-icy text-obsidian shadow-lg'
-                  : 'bg-white text-obsidian hover:bg-white/90'
+                  ? 'bg-sky-600 text-white shadow-md shadow-sky-500/25'
+                  : 'bg-obsidian text-white hover:bg-obsidian/90 shadow-sm'
               }`}
             >
               <Mic className="w-4 h-4" />
@@ -92,7 +91,7 @@ export const VoiceStudioView: React.FC<VoiceStudioViewProps> = ({
 
             <button
               onClick={() => setIsListening(false)}
-              className="px-4 py-2.5 rounded-full bg-white/10 hover:bg-white/20 text-white text-xs font-medium flex items-center gap-1.5"
+              className="px-4 py-2.5 rounded-full bg-white hover:bg-black/[0.04] border border-black/10 text-ink text-xs font-medium flex items-center gap-1.5"
             >
               <Square className="w-3.5 h-3.5 fill-current" />
               Stop
@@ -100,12 +99,11 @@ export const VoiceStudioView: React.FC<VoiceStudioViewProps> = ({
 
             <button
               onClick={() => onSendToChat(transcript)}
-              className="px-4 py-2.5 rounded-full bg-white/10 hover:bg-white/20 text-white text-xs font-medium flex items-center gap-1.5"
+              className="px-4 py-2.5 rounded-full bg-white hover:bg-black/[0.04] border border-black/10 text-ink text-xs font-medium flex items-center gap-1.5"
             >
-              <Sparkles className="w-3.5 h-3.5 text-icy" />
+              <Sparkles className="w-3.5 h-3.5 text-icy-deep" />
               Send to Chat
             </button>
-          </div>
           </div>
         </div>
 
