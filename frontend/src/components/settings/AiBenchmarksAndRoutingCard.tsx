@@ -416,11 +416,21 @@ export const AiBenchmarksAndRoutingCard: React.FC<Props> = ({ metrics }) => {
                   onChange={(e) => setAssignments((prev) => ({ ...prev, [tdef.task]: e.target.value }))}
                   className="vision-field rounded-full px-3.5 py-1.5 text-xs text-spatial-ink disabled:opacity-70 min-w-[200px] focus:outline-none"
                 >
-                  {installedChatModels.map((m) => (
-                    <option key={m.name} value={m.name}>
-                      {m.display_name} ({m.name})
-                    </option>
-                  ))}
+                  {(tdef.task === 'vision'
+                    ? installedChatModels.filter((m: any) => Boolean(m.supports_vision))
+                    : installedChatModels
+                  ).length === 0 ? (
+                    <option value="">No verified vision model installed</option>
+                  ) : (
+                    (tdef.task === 'vision'
+                      ? installedChatModels.filter((m: any) => Boolean(m.supports_vision))
+                      : installedChatModels
+                    ).map((m) => (
+                      <option key={m.name} value={m.name}>
+                        {m.display_name} ({m.name})
+                      </option>
+                    ))
+                  )}
                 </select>
               </div>
             );

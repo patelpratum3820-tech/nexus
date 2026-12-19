@@ -47,8 +47,11 @@ test('Standalone Mini Mode companion.html includes GPU-only motion states and re
   assert.ok(
     companionHtml.includes('captureRegionBtn') &&
       companionHtml.includes('confirmCaptureBtn') &&
-      companionHtml.includes('discardCaptureBtn'),
-    'Companion HTML must include Batch 4 capture & confirm controls'
+      companionHtml.includes('discardCaptureBtn') &&
+      companionHtml.includes('visionAskBox') &&
+      companionHtml.includes('askVisionBtn') &&
+      companionHtml.includes('visionAnswerCard'),
+    'Companion HTML must include Batch 4 capture & Batch 5 vision ask controls'
   );
 });
 
@@ -309,9 +312,48 @@ test('ToastStack, WAV encoder, VoiceSettingsCard, SourceCardsList, and motion CS
     setItem: (k, v) => memStore.set(k, String(v)),
     removeItem: (k) => memStore.delete(k),
   };
-  const { loadSavedDraft, persistDraft } = await importTsxModule('src/components/chat/ConversationWorkspace.tsx');
+  const { ConversationWorkspace, loadSavedDraft, persistDraft } = await importTsxModule(
+    'src/components/chat/ConversationWorkspace.tsx'
+  );
   persistDraft('conv-1', 'Unsent architectural question');
   assert.equal(loadSavedDraft('conv-1'), 'Unsent architectural question');
   persistDraft('conv-1', '');
   assert.equal(loadSavedDraft('conv-1'), '');
+
+  const workspaceHtml = ReactDOMServer.renderToStaticMarkup(
+    React.createElement(ConversationWorkspace, {
+      onStartDiscovery: () => {},
+      activeProject: null,
+      activeConversationId: null,
+      onConversationCreated: () => {},
+      onConversationUpdated: () => {},
+      providerStatus: null,
+      catalog: [],
+      selectedModel: 'gemma3:1b',
+      confirmedRestrictedModels: {},
+      pendingConfirmModel: null,
+      switchError: null,
+      onDismissSwitchError: () => {},
+      onCancelConfirmModel: () => {},
+      onConfirmRestrictedModel: () => {},
+      isBusy: false,
+      onBusyChange: () => {},
+      onRefreshMetadata: async () => null,
+      onUpdateModelSync: () => {},
+      attachedScreenContext: {
+        captureId: 'cap-6b-ui-1',
+        generationSeq: 2,
+        mode: 'window',
+        sourceLabel: 'VS Code',
+        width: 1280,
+        height: 720,
+        confirmed: true,
+        capturedAt: Date.now(),
+        retentionMode: 'ttl_5m',
+        answerSummary: 'Editor shows TypeScript route handler.',
+      },
+    })
+  );
+  assert.ok(workspaceHtml.includes('Screen Context: VS Code (1280×720)'), 'Workspace renders attached screen context bar');
+  assert.ok(workspaceHtml.includes('Clear Context'), 'Workspace renders Clear Context button');
 });

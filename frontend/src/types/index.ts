@@ -56,10 +56,22 @@ export interface SetupCatalogModelItem {
   is_chat_allowed: boolean;
   requires_confirmation: boolean;
   capabilities: string[];
-  fit_status: 'recommended' | 'optional' | 'heavy_restricted' | 'insufficient_resources';
+  fit_status: 'compatible' | 'limited' | 'not_recommended' | 'recommended' | 'optional' | 'heavy_restricted' | 'insufficient_resources';
   fit_label: string;
   fit_reason: string;
   fits_hardware: boolean;
+  version_compatible?: boolean;
+  min_ollama_version?: string | null;
+  quantization?: string;
+  runtime_num_ctx?: number;
+  estimated_runtime_gb?: number;
+  supports_vision?: boolean;
+  vision_verification_status?: string;
+  language_support?: string;
+  limitations?: string;
+  license_provenance_status?: string;
+  commercial_use_allowed?: boolean;
+  installed_digest?: string | null;
   is_installed: boolean;
   installed_size_gb?: number | null;
   measured_tokens_per_second?: number | null;
@@ -75,9 +87,14 @@ export interface HardwareSetupStatusResponse {
     cpu_name: string;
     cpu_threads: number;
     gpu_name: string;
+    gpu_type?: 'dedicated' | 'integrated' | 'unknown';
+    vram_dedicated_gb?: number | null;
+    shared_gpu_memory_gb?: number | null;
+    gpu_acceleration_available?: boolean | null;
+    detection_confidence?: 'high' | 'medium' | 'low';
     has_dedicated_gpu: boolean;
-    ram_total_gb: number;
-    ram_available_gb: number;
+    ram_total_gb: number | null;
+    ram_available_gb: number | null;
     disk_drive: string;
     disk_free_gb?: number | null;
     disk_total_gb?: number | null;
@@ -85,6 +102,7 @@ export interface HardwareSetupStatusResponse {
     hardware_tier_label: string;
   };
   ollama_available: boolean;
+  ollama_version?: string | null;
   installed_chat_count: number;
   setup_dismissed: boolean;
   needs_first_run_setup: boolean;
@@ -653,9 +671,49 @@ export interface ConversationSummary {
   project_id?: string | null;
   model_name?: string | null;
   archived: number;
+  active_branch_id?: string;
   created_at: string;
   updated_at: string;
   message_count?: number;
+}
+
+export interface ConversationBranch {
+  id: string;
+  conversation_id: string;
+  parent_branch_id?: string | null;
+  fork_point_message_id?: number | null;
+  edit_root_message_id?: number | null;
+  label: string;
+  revision_index: number;
+  created_at?: string;
+}
+
+export interface ScreenContextMetadata {
+  capture_id?: string;
+  generation_seq?: number;
+  capture_mode?: string;
+  source_label?: string;
+  captured_at?: number;
+  normalized_dimensions?: string;
+  model?: string;
+}
+
+export interface ScreenContextHandoff {
+  captureId: string | null;
+  generationSeq: number | null;
+  mode: 'display' | 'window' | 'region' | null;
+  sourceLabel: string;
+  width: number | null;
+  height: number | null;
+  scaleFactor?: number;
+  confirmed: boolean;
+  capturedAt: number;
+  retentionMode?: CaptureRetentionMode | null;
+  expiresAt?: number | null;
+  stale?: boolean;
+  warningText?: string | null;
+  promptSummary?: string | null;
+  answerSummary?: string | null;
 }
 
 export interface ConversationMessage {
@@ -667,12 +725,24 @@ export interface ConversationMessage {
   provider?: string | null;
   tokens_per_second?: number | null;
   eval_count?: number | null;
+  branch_id?: string;
+  parent_message_id?: number | null;
+  revision_number?: number;
+  edited_from_message_id?: number | null;
+  superseded_by_branch_id?: string | null;
+  is_active?: boolean;
+  status?: 'completed' | 'failed' | 'cancelled' | 'generating' | 'outdated' | 'superseded' | 'deleted';
+  context_meta?: ScreenContextMetadata | null;
   created_at?: string;
+  updated_at?: string | null;
   isMock?: boolean;
   wasCancelled?: boolean;
 }
 
 export interface ConversationDetail extends ConversationSummary {
+  active_branch_id: string;
+  branches?: ConversationBranch[];
+  outdated_count?: number;
   messages: ConversationMessage[];
 }
 
@@ -1211,8 +1281,11 @@ export interface VisionCapabilityStatus {
   reason: string;
 }
 
+export type CaptureRetentionMode = 'single_turn' | 'session_until_cleared' | 'ttl_5m';
+
 export interface ScreenCapturePreview {
   captureId: string;
+  generationSeq?: number;
   mode: 'display' | 'window' | 'region';
   sourceLabel: string;
   width: number;
@@ -1222,6 +1295,10 @@ export interface ScreenCapturePreview {
   previewDataUrl: string;
   confirmed: boolean;
   createdAt: number;
+  capturedAt?: number;
+  retentionMode?: CaptureRetentionMode;
+  expiresAt?: number | null;
+  staleAfterMs?: number;
   storageNote: string;
 }
 
@@ -1276,8 +1353,51 @@ export interface NexusBridge {
       capture?: ScreenCapturePreview;
       error?: string;
     }>;
-    captureConfirm?: (captureId: string) => Promise<{ ok: boolean; captureId?: string; confirmed?: boolean; error?: string }>;
+    captureConfirm?: (
+      captureId: string,
+      retentionMode?: CaptureRetentionMode
+    ) => Promise<{
+      ok: boolean;
+      captureId?: string;
+      generationSeq?: number;
+      confirmed?: boolean;
+      retentionMode?: CaptureRetentionMode;
+      expiresAt?: number | null;
+      error?: string;
+    }>;
+    captureSetRetention?: (
+      captureId: string,
+      retentionMode: CaptureRetentionMode
+    ) => Promise<{ ok: boolean; meta?: any; error?: string }>;
+    captureGetMeta?: () => Promise<{ ok: boolean; meta: any }>;
     captureDiscard?: (captureId?: string) => Promise<{ ok: boolean }>;
+    visionListModels?: () => Promise<any>;
+    visionAsk?: (req: {
+      captureId: string;
+      prompt: string;
+      requestId: string;
+      modelName?: string;
+      isExplicitConfirmation?: boolean;
+      retentionMode?: CaptureRetentionMode;
+      history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+    }) => Promise<any>;
+    visionStream?: (req: {
+      captureId: string;
+      prompt: string;
+      requestId: string;
+      modelName?: string;
+      isExplicitConfirmation?: boolean;
+      retentionMode?: CaptureRetentionMode;
+      history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+    }) => Promise<any>;
+    onVisionStreamEvent?: (callback: (evt: any) => void) => () => void;
+    visionStatus?: (requestId: string, captureId?: string, captureGenerationSeq?: number) => Promise<any>;
+    visionCancel?: (requestId: string) => Promise<any>;
+    sendContextToChat?: (req?: {
+      captureId?: string;
+      promptSummary?: string;
+      answerSummary?: string;
+    }) => Promise<{ ok: boolean; context?: ScreenContextHandoff; error?: string }>;
   };
 }
 

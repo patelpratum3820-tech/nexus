@@ -20,7 +20,7 @@ from app.api.resources import router as resources_router
 from app.api.discovery import router as discovery_router
 from app.api.memory import router as memory_router
 from app.api.projects import router as projects_router
-from app.api.ai_provider import router as ai_router
+from app.api.ai_provider import router as ai_router, shutdown_vision_task_manager
 from app.api.conversations import router as conversations_router
 from app.api.notes import router as notes_router
 from app.api.workspace_files import router as workspace_router
@@ -38,14 +38,19 @@ from app.api.email_notifier import router as email_router
 async def lifespan(app: FastAPI):
     # Initialize SQLite database tables
     init_db()
+    # Fail-closed startup recovery BEFORE exposing generation or lifecycle routes
+    ai_factory = AIProviderFactory.get_instance()
+    ai_factory.coordinator._recovery_completed = False
+    await ai_factory.coordinator.recover_on_startup()
     # Start low-frequency resource protection monitor
     res_mgr = ResourceManager.get_instance()
     await res_mgr.start_background_monitoring()
     yield
-    # Graceful shutdown: stop monitoring loop, voice playback/models, embedded runtime, and release locks
+    # Graceful shutdown: stop accepting vision ops, await cleanly without deleting unresolved DB markers
+    await shutdown_vision_task_manager()
     VoiceService.get_instance().shutdown()
     await res_mgr.stop_background_monitoring()
-    await AIProviderFactory.get_instance().embedded_provider.shutdown()
+    await ai_factory.embedded_provider.shutdown()
 
 
 app = FastAPI(

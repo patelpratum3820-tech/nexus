@@ -419,10 +419,25 @@ export const api = {
       if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
       return data;
     },
+    confirmSetupIntent: async (
+      action: 'pull' | 'update' | 'remove',
+      modelTag: string
+    ): Promise<any> => {
+      const headers = await buildAuthHeaders({ 'Content-Type': 'application/json' });
+      const res = await nexusFetch(`${API_BASE}/ai/setup/confirm-intent`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ action, model_tag: modelTag })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+      return data;
+    },
     pullSetupModel: async (
       modelTag: string,
       confirmLicense: boolean,
-      runBenchmark: boolean = true
+      runBenchmark: boolean = true,
+      confirmationToken?: string
     ): Promise<any> => {
       const headers = await buildAuthHeaders({ 'Content-Type': 'application/json' });
       const res = await nexusFetch(`${API_BASE}/ai/setup/pull`, {
@@ -431,10 +446,57 @@ export const api = {
         body: JSON.stringify({
           model_tag: modelTag,
           confirm_license: confirmLicense,
-          run_benchmark: runBenchmark,
-          input_source: 'user_typed'
+          confirmation_token: confirmationToken,
+          run_benchmark: runBenchmark
         })
       });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+      return data;
+    },
+    updateSetupModel: async (
+      modelTag: string,
+      confirmOverwrite: boolean,
+      confirmationToken: string
+    ): Promise<any> => {
+      const headers = await buildAuthHeaders({ 'Content-Type': 'application/json' });
+      const res = await nexusFetch(`${API_BASE}/ai/setup/update`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          model_tag: modelTag,
+          confirm_overwrite: confirmOverwrite,
+          confirmation_token: confirmationToken
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+      return data;
+    },
+    removeSetupModel: async (
+      modelTag: string,
+      confirmTag: string,
+      confirmDelete: boolean,
+      confirmationToken: string
+    ): Promise<any> => {
+      const headers = await buildAuthHeaders({ 'Content-Type': 'application/json' });
+      const res = await nexusFetch(`${API_BASE}/ai/setup/remove`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          model_tag: modelTag,
+          confirm_tag: confirmTag,
+          confirm_delete: confirmDelete,
+          confirmation_token: confirmationToken
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+      return data;
+    },
+    getQuarantineStatus: async (recheck: boolean = false): Promise<any> => {
+      const headers = await buildAuthHeaders();
+      const res = await nexusFetch(`${API_BASE}/ai/quarantine?recheck=${recheck ? 'true' : 'false'}`, { headers });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
       return data;
@@ -542,8 +604,10 @@ export const api = {
       const params = new URLSearchParams({ q: query, limit: String(limit) });
       return safeFetch<ConversationSearchHit[]>(`${API_BASE}/conversations/search?${params.toString()}`, undefined, []);
     },
-    get: (id: string): Promise<ConversationDetail> =>
-      safeFetch<ConversationDetail>(`${API_BASE}/conversations/${encodeURIComponent(id)}`),
+    get: (id: string, branchId?: string): Promise<ConversationDetail> => {
+      const qs = branchId ? `?branch_id=${encodeURIComponent(branchId)}` : '';
+      return safeFetch<ConversationDetail>(`${API_BASE}/conversations/${encodeURIComponent(id)}${qs}`);
+    },
     create: (title: string = 'New Chat', modelName?: string, projectId?: string): Promise<ConversationSummary> =>
       safeFetch<ConversationSummary>(`${API_BASE}/conversations`, {
         method: 'POST',
@@ -559,6 +623,10 @@ export const api = {
         provider?: string;
         tokens_per_second?: number;
         eval_count?: number;
+        branch_id?: string;
+        parent_message_id?: number;
+        status?: string;
+        context_meta?: Record<string, any>;
       }
     ) =>
       safeFetch<any>(`${API_BASE}/conversations/${encodeURIComponent(conversationId)}/messages`, {
@@ -566,6 +634,35 @@ export const api = {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
       }),
+    editMessage: (conversationId: string, messageId: number | string, content: string) =>
+      safeFetch<{
+        conversation: ConversationDetail;
+        new_branch_id: string;
+        edited_message_id: number;
+        superseded_count: number;
+      }>(
+        `${API_BASE}/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(String(messageId))}/edit`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ content })
+        }
+      ),
+    regenerateMessage: (conversationId: string, messageId: number | string) =>
+      safeFetch<{ conversation: ConversationDetail; active_branch_id: string }>(
+        `${API_BASE}/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(String(messageId))}/regenerate`,
+        { method: 'POST' }
+      ),
+    deleteMessage: (conversationId: string, messageId: number | string) =>
+      safeFetch<{ status: string; message_id: number; conversation: ConversationDetail }>(
+        `${API_BASE}/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(String(messageId))}`,
+        { method: 'DELETE' }
+      ),
+    selectBranch: (conversationId: string, branchId: string) =>
+      safeFetch<ConversationDetail>(
+        `${API_BASE}/conversations/${encodeURIComponent(conversationId)}/branches/${encodeURIComponent(branchId)}/select`,
+        { method: 'POST' }
+      ),
     update: (conversationId: string, payload: { title?: string; archived?: boolean }) =>
       safeFetch<ConversationSummary>(`${API_BASE}/conversations/${encodeURIComponent(conversationId)}`, {
         method: 'PATCH',

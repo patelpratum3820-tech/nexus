@@ -18,7 +18,8 @@ import {
   NavigationTab,
   NoteItem,
   Project,
-  ResourceMetrics
+  ResourceMetrics,
+  ScreenContextHandoff,
 } from './types';
 import { api } from './services/api';
 import { useThemeMode } from './hooks/useThemeMode';
@@ -104,6 +105,7 @@ export const App: React.FC = () => {
   const [switchError, setSwitchError] = useState<string | null>(null);
   const [isBusy, setIsBusy] = useState(false);
   const [pendingExternalPrompt, setPendingExternalPrompt] = useState<string | null>(null);
+  const [attachedScreenContext, setAttachedScreenContext] = useState<ScreenContextHandoff | null>(null);
   const [dueReminders, setDueReminders] = useState<NoteItem[]>([]);
 
   const [metrics, setMetrics] = useState<ResourceMetrics>({
@@ -203,6 +205,9 @@ export const App: React.FC = () => {
     const off = window.nexusAPI?.companion?.onStateChange?.((payload) => {
       if (payload?.type === 'mini_mode_blocked') {
         setSwitchError(String(payload.reason || 'Finish active generation before entering Mini Mode.'));
+      } else if (payload?.type === 'screen_context_handoff' && payload?.context) {
+        setAttachedScreenContext(payload.context as ScreenContextHandoff);
+        setActiveTab('chat');
       }
     });
     return () => {
@@ -408,6 +413,9 @@ export const App: React.FC = () => {
               onActiveRoutedModelChange={setActiveRoutedModel}
               externalPrompt={pendingExternalPrompt}
               onClearExternalPrompt={() => setPendingExternalPrompt(null)}
+              attachedScreenContext={attachedScreenContext}
+              onAttachScreenContext={setAttachedScreenContext}
+              onClearScreenContext={() => setAttachedScreenContext(null)}
             />
           )}
 

@@ -38,18 +38,18 @@ class TestDatabaseMigrations(unittest.TestCase):
     def test_01_fresh_db_migrations_and_idempotency(self):
         """Fresh DB applies numbered migrations in order once and skips on repeat run."""
         steps = discover_migrations()
-        self.assertEqual([s.version for s in steps], [1, 2, 3, 4, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16])
+        self.assertEqual([s.version for s in steps], [1, 2, 3, 4, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17])
 
         with IsolatedNexusDB() as iso:
             self.assertEqual(iso.db_path, get_db_path())
             integrity = verify_db_integrity()
             self.assertTrue(integrity["integrity_ok"])
             self.assertEqual(integrity["foreign_key_violations"], [])
-            self.assertEqual(integrity["user_version"], 16)
+            self.assertEqual(integrity["user_version"], 17)
 
             repeat = init_db()
-            self.assertEqual(repeat["initial_version"], 16)
-            self.assertEqual(repeat["final_version"], 16)
+            self.assertEqual(repeat["initial_version"], 17)
+            self.assertEqual(repeat["final_version"], 17)
             self.assertEqual(repeat["applied_versions"], [])
             self.assertIsNone(repeat["backup_path"])
 
@@ -70,18 +70,19 @@ class TestDatabaseMigrations(unittest.TestCase):
                 }
                 before_settings = dict(conn.execute("SELECT key, value FROM system_settings").fetchall())
                 before_ver = conn.execute("PRAGMA user_version;").fetchone()[0]
-            self.assertIn(before_ver, (0, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16))
+            self.assertIn(before_ver, (0, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17))
 
             res = run_migrations(copy_db, auto_backup=True)
             self.assertEqual(res["initial_version"], before_ver)
-            self.assertEqual(res["final_version"], 16)
+            self.assertEqual(res["final_version"], 17)
             if before_ver == 0:
-                self.assertEqual(res["applied_versions"], [1, 2, 3, 4, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16])
+                self.assertEqual(res["applied_versions"], [1, 2, 3, 4, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17])
                 self.assertIsNotNone(res["backup_path"])
                 self.assertTrue(Path(res["backup_path"]).exists())
             else:
-                # Also verify v0 -> v16 upgrade + pre-migration backup on a simulated v0 copy
+                # Also verify v0 -> v17 upgrade + pre-migration backup on a simulated v0 copy
                 with closing(sqlite3.connect(str(copy_db))) as conn:
+                    conn.execute("DROP TABLE IF EXISTS conversation_branches;")
                     conn.execute("DROP TABLE IF EXISTS email_notifications;")
                     conn.execute("DROP TABLE IF EXISTS email_notifier_config;")
                     conn.execute("DROP TABLE IF EXISTS remote_audit_log;")
@@ -110,8 +111,8 @@ class TestDatabaseMigrations(unittest.TestCase):
                     conn.commit()
                 v0_res = run_migrations(copy_db, auto_backup=True)
                 self.assertEqual(v0_res["initial_version"], 0)
-                self.assertEqual(v0_res["final_version"], 16)
-                self.assertEqual(v0_res["applied_versions"], [1, 2, 3, 4, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16])
+                self.assertEqual(v0_res["final_version"], 17)
+                self.assertEqual(v0_res["applied_versions"], [1, 2, 3, 4, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17])
                 self.assertIsNotNone(v0_res["backup_path"])
                 self.assertTrue(Path(v0_res["backup_path"]).exists())
 
@@ -131,7 +132,7 @@ class TestDatabaseMigrations(unittest.TestCase):
             health = verify_path(copy_db)
             self.assertTrue(health["integrity_ok"])
             self.assertEqual(health["foreign_key_violations"], [])
-            self.assertEqual(health["user_version"], 16)
+            self.assertEqual(health["user_version"], 17)
 
     def test_03_failed_migration_rolls_back_atomically(self):
         """A failing migration must roll back DDL changes and preserve previous user_version."""
@@ -141,14 +142,14 @@ class TestDatabaseMigrations(unittest.TestCase):
                 cursor.execute("INVALID SQL SYNTAX THAT FAILS;")
 
             steps = discover_migrations() + [
-                MigrationStep(version=17, name="0017_broken", description="broken test", upgrade=_broken_upgrade)
+                MigrationStep(version=18, name="0018_broken", description="broken test", upgrade=_broken_upgrade)
             ]
 
             with self.assertRaises(sqlite3.OperationalError):
                 run_migrations(iso.db_path, migrations=steps, auto_backup=True)
 
             health = verify_db_integrity()
-            self.assertEqual(health["user_version"], 16)
+            self.assertEqual(health["user_version"], 17)
             self.assertTrue(health["integrity_ok"])
 
             with get_db_cursor() as cursor:
@@ -157,7 +158,7 @@ class TestDatabaseMigrations(unittest.TestCase):
                 )
                 self.assertIsNone(cursor.fetchone())
 
-            backups = list((iso.db_path.parent / "backups").glob("nexus_v16_pre_migration_*.db"))
+            backups = list((iso.db_path.parent / "backups").glob("nexus_v17_pre_migration_*.db"))
             self.assertGreaterEqual(len(backups), 1)
 
     def test_04_backup_and_restore_recovery(self):

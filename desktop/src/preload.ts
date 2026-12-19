@@ -54,8 +54,37 @@ export interface NexusIPCBridge {
     captureListSources: () => Promise<any>;
     captureScreen: (req: { mode: 'display' | 'window'; sourceId: string }) => Promise<any>;
     captureStartRegion: () => Promise<any>;
-    captureConfirm: (captureId: string) => Promise<any>;
+    captureConfirm: (captureId: string, retentionMode?: 'single_turn' | 'session_until_cleared' | 'ttl_5m') => Promise<any>;
+    captureSetRetention: (captureId: string, retentionMode: 'single_turn' | 'session_until_cleared' | 'ttl_5m') => Promise<any>;
+    captureGetMeta: () => Promise<any>;
     captureDiscard: (captureId?: string) => Promise<any>;
+    visionListModels: () => Promise<any>;
+    visionAsk: (req: {
+      captureId: string;
+      prompt: string;
+      requestId: string;
+      modelName?: string;
+      isExplicitConfirmation?: boolean;
+      retentionMode?: 'single_turn' | 'session_until_cleared' | 'ttl_5m';
+      history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+    }) => Promise<any>;
+    visionStream: (req: {
+      captureId: string;
+      prompt: string;
+      requestId: string;
+      modelName?: string;
+      isExplicitConfirmation?: boolean;
+      retentionMode?: 'single_turn' | 'session_until_cleared' | 'ttl_5m';
+      history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+    }) => Promise<any>;
+    onVisionStreamEvent: (callback: (evt: any) => void) => () => void;
+    visionStatus: (requestId: string, captureId?: string, captureGenerationSeq?: number) => Promise<any>;
+    visionCancel: (requestId: string) => Promise<any>;
+    sendContextToChat: (req?: {
+      captureId?: string;
+      promptSummary?: string;
+      answerSummary?: string;
+    }) => Promise<any>;
   };
   regionSelect?: {
     submit: (region: { displayId: string; rx: number; ry: number; rw: number; rh: number }) => Promise<any>;
@@ -126,10 +155,45 @@ contextBridge.exposeInMainWorld('nexusAPI', {
     captureScreen: (req: { mode: 'display' | 'window'; sourceId: string }) =>
       ipcRenderer.invoke('companion:capture-execute', req),
     captureStartRegion: () => ipcRenderer.invoke('companion:capture-start-region'),
-    captureConfirm: (captureId: string) =>
-      ipcRenderer.invoke('companion:capture-confirm', { captureId }),
+    captureConfirm: (captureId: string, retentionMode?: 'single_turn' | 'session_until_cleared' | 'ttl_5m') =>
+      ipcRenderer.invoke('companion:capture-confirm', { captureId, retentionMode }),
+    captureSetRetention: (captureId: string, retentionMode: 'single_turn' | 'session_until_cleared' | 'ttl_5m') =>
+      ipcRenderer.invoke('companion:capture-set-retention', { captureId, retentionMode }),
+    captureGetMeta: () => ipcRenderer.invoke('companion:capture-get-meta'),
     captureDiscard: (captureId?: string) =>
       ipcRenderer.invoke('companion:capture-discard', { captureId }),
+    visionListModels: () => ipcRenderer.invoke('companion:vision-models'),
+    visionAsk: (req: {
+      captureId: string;
+      prompt: string;
+      requestId: string;
+      modelName?: string;
+      isExplicitConfirmation?: boolean;
+      retentionMode?: 'single_turn' | 'session_until_cleared' | 'ttl_5m';
+      history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+    }) => ipcRenderer.invoke('companion:vision-ask', req),
+    visionStream: (req: {
+      captureId: string;
+      prompt: string;
+      requestId: string;
+      modelName?: string;
+      isExplicitConfirmation?: boolean;
+      retentionMode?: 'single_turn' | 'session_until_cleared' | 'ttl_5m';
+      history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+    }) => ipcRenderer.invoke('companion:vision-stream', req),
+    onVisionStreamEvent: (callback: (evt: any) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, evt: any) => callback(evt);
+      ipcRenderer.on('companion:vision-stream-event', listener);
+      return () => {
+        ipcRenderer.removeListener('companion:vision-stream-event', listener);
+      };
+    },
+    visionStatus: (requestId: string, captureId?: string, captureGenerationSeq?: number) =>
+      ipcRenderer.invoke('companion:vision-request-status', { requestId, captureId, captureGenerationSeq }),
+    visionCancel: (requestId: string) =>
+      ipcRenderer.invoke('companion:vision-cancel', { requestId }),
+    sendContextToChat: (req?: { captureId?: string; promptSummary?: string; answerSummary?: string }) =>
+      ipcRenderer.invoke('companion:send-context-to-chat', req || {}),
   },
   regionSelect: {
     submit: (region: { displayId: string; rx: number; ry: number; rw: number; rh: number }) =>

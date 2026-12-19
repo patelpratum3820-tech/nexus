@@ -233,6 +233,10 @@
       .view-panel.active {
         display: flex;
       }
+      #previewView.active {
+        overflow-y: auto;
+        padding-right: 2px;
+      }
 
       .menu-list {
         display: flex;
@@ -381,6 +385,31 @@
         font-size: 9.5px;
         margin-top: 2px;
       }
+      .stale-pill {
+        display: none;
+        margin-top: 4px;
+        padding: 3px 6px;
+        border-radius: 7px;
+        border: 1px solid rgba(251, 191, 36, 0.45);
+        background: rgba(245, 158, 11, 0.14);
+        color: #fde68a;
+        font-size: 9.5px;
+      }
+      .stale-pill.visible {
+        display: block;
+      }
+      .retention-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        margin-top: 4px;
+      }
+      .retention-label {
+        font-size: 9.5px;
+        color: #c4b5fd;
+        white-space: nowrap;
+      }
       .actions-bar {
         display: grid;
         grid-template-columns: 1.2fr 1fr 1fr;
@@ -428,6 +457,62 @@
         border-color: rgba(52, 211, 153, 0.35);
         background: rgba(16, 185, 129, 0.14);
         color: #a7f3d0;
+      }
+
+      .vision-ask-box {
+        display: none;
+        flex-direction: column;
+        gap: 6px;
+        margin-top: 2px;
+      }
+      .vision-ask-box.visible {
+        display: flex;
+      }
+      .vision-row {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+      }
+      .vision-select,
+      .vision-prompt {
+        width: 100%;
+        border: 1px solid rgba(196, 181, 253, 0.25);
+        background: rgba(10, 9, 20, 0.85);
+        color: #f5f3ff;
+        border-radius: 10px;
+        padding: 6px 8px;
+        font-size: 10.5px;
+        outline: none;
+        font-family: inherit;
+      }
+      .vision-prompt:focus,
+      .vision-select:focus {
+        border-color: rgba(196, 181, 253, 0.65);
+      }
+      .vision-answer-card {
+        display: none;
+        flex-direction: column;
+        gap: 6px;
+        border: 1px solid rgba(196, 181, 253, 0.28);
+        background: rgba(255, 255, 255, 0.05);
+        border-radius: 12px;
+        padding: 8px 9px;
+      }
+      .vision-answer-card.visible {
+        display: flex;
+      }
+      .vision-answer-text {
+        font-size: 11px;
+        line-height: 1.45;
+        color: #f5f3ff;
+        max-height: 150px;
+        overflow-y: auto;
+        white-space: pre-wrap;
+        user-select: text;
+      }
+      .vision-answer-meta {
+        font-size: 9.5px;
+        color: #a5b4fc;
       }
 
       html.window-hidden * {
@@ -568,12 +653,52 @@
             <div id="previewStorageNote" class="meta-note">
               Stored in RAM only · Not saved to disk · Camera &amp; AI OFF.
             </div>
+            <div id="previewStaleBanner" class="stale-pill" role="status"></div>
+            <div class="retention-row">
+              <span class="retention-label">Context Retention</span>
+              <select id="visionRetentionSelect" class="vision-select" aria-label="Capture context retention mode" style="width:auto; flex:1; padding:3px 6px; font-size:9.5px;">
+                <option value="single_turn">Single Turn (clear after answer)</option>
+                <option value="session_until_cleared">Keep Until Cleared (follow-ups)</option>
+                <option value="ttl_5m">5-Minute Auto-Clear (follow-ups)</option>
+              </select>
+            </div>
           </div>
 
           <div class="actions-bar">
             <button id="confirmCaptureBtn" class="act-btn confirm" type="button">Confirm</button>
             <button id="retakeCaptureBtn" class="act-btn" type="button">Retake</button>
             <button id="discardCaptureBtn" class="act-btn danger" type="button">Discard</button>
+          </div>
+
+          <div id="visionAskBox" class="vision-ask-box">
+            <select id="visionModelSelect" class="vision-select" aria-label="Select local vision model">
+              <option value="">Auto-select compatible vision model</option>
+            </select>
+            <div class="vision-row">
+              <input
+                id="visionPromptInput"
+                class="vision-prompt"
+                type="text"
+                placeholder="Ask MINI BLOB what is on your screen..."
+                maxlength="400"
+              />
+              <button id="askVisionBtn" class="act-btn confirm" type="button" style="min-width:62px;">Ask</button>
+            </div>
+            <div id="visionPendingActions" class="vision-row" style="display:none;">
+              <button id="visionCheckStatusBtn" class="act-btn" type="button" style="flex:1;">Check Status</button>
+              <button id="visionCancelBtn" class="act-btn danger" type="button" style="flex:1;">Cancel</button>
+            </div>
+          </div>
+
+          <div id="visionAnswerCard" class="vision-answer-card" role="region" aria-label="Vision answer">
+            <div id="visionAnswerMeta" class="vision-answer-meta">Local Vision Answer</div>
+            <div id="visionAnswerText" class="vision-answer-text"></div>
+            <div class="vision-row">
+              <button id="visionSendToChatBtn" class="act-btn confirm" type="button" style="flex:1;">Send to Chat</button>
+              <button id="visionFollowupBtn" class="act-btn" type="button" style="flex:1;">Capture Again</button>
+              <button id="visionClearContextBtn" class="act-btn danger" type="button" style="flex:1; display:none;">Clear Context</button>
+              <button id="visionDoneBtn" class="act-btn" type="button" style="min-width:48px;">Done</button>
+            </div>
           </div>
         </div>
       </div>

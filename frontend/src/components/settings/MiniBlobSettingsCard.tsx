@@ -387,16 +387,22 @@ export const MiniBlobSettingsCard: React.FC = () => {
           </div>
           <span
             className={`text-[10.5px] font-mono px-2 py-0.5 rounded-full border ${
-              vision.screenCaptureSupported
+              vision.ollamaCallsAllowed
+                ? 'bg-emerald-500/15 border-emerald-500/30 text-spatial-green'
+                : vision.screenCaptureSupported
                 ? 'bg-emerald-500/15 border-emerald-500/30 text-spatial-green'
                 : 'bg-amber-500/15 border-amber-500/30 text-spatial-amber'
             }`}
           >
-            {vision.screenCaptureSupported ? 'Capture Ready · Vision Locked' : 'Unavailable · Locked'}
+            {vision.ollamaCallsAllowed
+              ? 'Capture & Local Vision Active'
+              : vision.screenCaptureSupported
+              ? 'Capture Ready · Vision Locked'
+              : 'Unavailable · Locked'}
           </span>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
           <div className="flex items-center justify-between px-2.5 py-2 rounded-xl bg-black/[0.03] dark:bg-white/[0.04] border border-black/[0.06] dark:border-white/[0.08]">
             <span className="flex items-center gap-1.5 text-spatial-muted">
               <EyeOff className="w-3.5 h-3.5" />
@@ -412,6 +418,19 @@ export const MiniBlobSettingsCard: React.FC = () => {
           </div>
           <div className="flex items-center justify-between px-2.5 py-2 rounded-xl bg-black/[0.03] dark:bg-white/[0.04] border border-black/[0.06] dark:border-white/[0.08]">
             <span className="flex items-center gap-1.5 text-spatial-muted">
+              <ShieldCheck className="w-3.5 h-3.5" />
+              Local Vision AI
+            </span>
+            <span
+              className={`font-mono font-semibold ${
+                vision.ollamaCallsAllowed ? 'text-spatial-green' : 'text-spatial-amber'
+              }`}
+            >
+              {vision.ollamaCallsAllowed ? 'User-Initiated' : 'Locked'}
+            </span>
+          </div>
+          <div className="flex items-center justify-between px-2.5 py-2 rounded-xl bg-black/[0.03] dark:bg-white/[0.04] border border-black/[0.06] dark:border-white/[0.08]">
+            <span className="flex items-center gap-1.5 text-spatial-muted">
               <CameraOff className="w-3.5 h-3.5" />
               Camera Access
             </span>
@@ -422,7 +441,9 @@ export const MiniBlobSettingsCard: React.FC = () => {
         </div>
 
         <p className="text-[11px] text-spatial-muted leading-relaxed">
-          {vision.screenCaptureSupported
+          {vision.ollamaCallsAllowed
+            ? vision.reason
+            : vision.screenCaptureSupported
             ? 'User-triggered screen, window, and region capture is active with preview confirmation and temporary RAM staging (not saved to disk). Camera access and local Ollama vision inference remain disabled until Batch 5.'
             : 'Screen capture and camera access are not enabled yet in this preview. Inside NEXUS Desktop, user-triggered capture stays volatile in RAM with camera access and background Ollama calls disabled.'}
         </p>
@@ -432,7 +453,7 @@ export const MiniBlobSettingsCard: React.FC = () => {
             Saved Position: {state.bounds.x}, {state.bounds.y} ({state.bounds.width}×{state.bounds.height})
           </span>
           <span>
-            Background Ollama: {vision.ollamaCallsAllowed ? 'Allowed' : 'Disabled'}
+            Background / Auto Vision: Disabled
           </span>
         </div>
       </div>

@@ -135,13 +135,18 @@ class ResourceManager:
             return False
         return True
 
-    def check_inference_admission(self, min_ram_override_gb: Optional[float] = None) -> tuple[bool, Optional[str]]:
+    def check_inference_admission(
+        self,
+        min_ram_override_gb: Optional[float] = None,
+        reclaimable_ram_gb: float = 0.0,
+    ) -> tuple[bool, Optional[str]]:
         """
         Evaluates whether current system resources permit starting local AI inference:
         - Fails closed if CPU or RAM telemetry is missing, unavailable, or malformed.
         - CPU percent must not exceed effective_max_cpu (<= 80.0%).
-        - Available RAM must not fall below the stricter of effective_min_ram (>= 2.0 GB)
-          and any model-specific reserve override (e.g. 4.0 GB for Phi-4-mini).
+        - Available RAM (plus conservative 85% reclaim credit ONLY when switching away from a
+          verified NEXUS-managed resident model) must not fall below effective_min_ram (>= 2.0 GB)
+          or `min_ram_override_gb`.
         Returns (admitted: bool, reason_if_rejected: Optional[str]).
         """
         metrics = self.sample_metrics()
@@ -195,16 +200,24 @@ class ResourceManager:
         if min_ram_override_gb is not None:
             required_ram = max(required_ram, float(min_ram_override_gb))
 
-        if avail_ram < required_ram:
+        conservative_reclaim = max(0.0, float(reclaimable_ram_gb or 0.0)) * 0.85
+        effective_avail_ram = round(float(avail_ram) + conservative_reclaim, 2)
+
+        if effective_avail_ram < required_ram:
             extra_tip = ""
             if self.effective_min_ram > HARD_MIN_AVAILABLE_RAM_GB + 0.5:
                 extra_tip = (
                     f" Tip: lower 'Minimum Guaranteed Free RAM Floor' in Settings from "
                     f"{self.effective_min_ram} GB back to {HARD_MIN_AVAILABLE_RAM_GB} GB."
                 )
+            reclaim_note = (
+                f" (including ~{conservative_reclaim:.2f} GB projected unload reclaim)"
+                if conservative_reclaim > 0
+                else ""
+            )
             return (
                 False,
-                f"Available RAM too low ({avail_ram} GB < reserve {required_ram} GB). "
+                f"Available RAM too low ({avail_ram} GB live{reclaim_note} < reserve {required_ram} GB). "
                 f"Inference rejected to preserve Antigravity & OS priority reserve.{extra_tip}"
             )
 

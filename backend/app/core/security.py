@@ -184,6 +184,19 @@ class SessionAuthMiddleware:
         provided_token = headers.get("x-nexus-token", "")
         expected_token = get_expected_session_token()
 
+        client_ip = (scope.get("client") or ("", 0))[0]
+        if (
+            os.environ.get("NEXUS_TESTING", "").strip() != "1"
+            and client_ip not in ("127.0.0.1", "::1", "")
+            and (path.startswith("/api/ai/setup/") or path.startswith("/api/ai/vision/"))
+        ):
+            await _send_json_error(
+                send,
+                403,
+                "Forbidden: setup lifecycle and local vision routes are strictly restricted to localhost.",
+            )
+            return
+
         if not provided_token or not hmac.compare_digest(
             provided_token.encode("utf-8"),
             expected_token.encode("utf-8"),

@@ -2,21 +2,25 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUp,
+  Camera,
   Check,
   CheckCircle2,
   Clipboard,
   Copy,
   Edit3,
   FileText,
+  GitBranch,
   Mic,
   MicOff,
   Paperclip,
   Play,
   Plus,
+  RefreshCw,
+  RotateCcw,
   ShieldAlert,
   Sparkles,
   Square,
-  User,
+  Trash2,
   Volume2,
   VolumeX,
   X,
@@ -28,10 +32,15 @@ import { NexusLogo } from '../common/NexusLogo';
 import {
   AIModelCatalogItem,
   AIProviderStatus,
+  ConversationBranch,
+  ConversationDetail,
+  ConversationMessage,
   Level2PlanStep,
   Level2Suggestion,
   MemoryCandidateSuggestion,
-  Project
+  Project,
+  ScreenContextHandoff,
+  ScreenContextMetadata,
 } from '../../types';
 
 interface Message {
@@ -44,6 +53,11 @@ interface Message {
   isMock?: boolean;
   tps?: number;
   wasCancelled?: boolean;
+  branchId?: string;
+  revisionNumber?: number;
+  supersededByBranchId?: string | null;
+  status?: 'completed' | 'failed' | 'cancelled' | 'generating' | 'outdated' | 'superseded' | 'deleted';
+  contextMeta?: ScreenContextMetadata | null;
   planCard?: {
     planId: string;
     steps: Level2PlanStep[];
@@ -84,6 +98,9 @@ interface ConversationWorkspaceProps {
   onActiveRoutedModelChange?: (modelName: string | null) => void;
   externalPrompt?: string | null;
   onClearExternalPrompt?: () => void;
+  attachedScreenContext?: ScreenContextHandoff | null;
+  onAttachScreenContext?: (ctx: ScreenContextHandoff | null) => void;
+  onClearScreenContext?: () => void;
 }
 
 interface ContentSegment {
@@ -196,8 +213,16 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
   onActiveRoutedModelChange,
   externalPrompt,
   onClearExternalPrompt,
+  attachedScreenContext = null,
+  onAttachScreenContext,
+  onClearScreenContext,
 }) => {
   const [messages, setMessages] = useState<Message[]>([]);
+  const [branches, setBranches] = useState<ConversationBranch[]>([]);
+  const [activeBranchId, setActiveBranchId] = useState<string>('main');
+  const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
+  const [editingDraft, setEditingDraft] = useState('');
+  const [screenContextNotice, setScreenContextNotice] = useState<string | null>(null);
   const [input, setInput] = useState(() => loadSavedDraft(activeConversationId));
   const [helperMenuOpen, setHelperMenuOpen] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
@@ -256,12 +281,44 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
     return () => document.removeEventListener('mousedown', closeOutside);
   }, []);
 
+  const mapBackendMessages = (rawList: ConversationMessage[]): Message[] =>
+    (rawList || []).map((m) => ({
+      id: String(m.id),
+      role: m.role,
+      content: m.content,
+      timestamp: m.created_at
+        ? new Date(m.created_at.includes('T') ? m.created_at : m.created_at.replace(' ', 'T') + 'Z').toLocaleTimeString([], {
+            hour: '2-digit',
+            minute: '2-digit',
+          })
+        : '',
+      model: m.model_name || undefined,
+      provider: m.provider || undefined,
+      isMock: m.provider === 'mock',
+      tps: m.tokens_per_second || undefined,
+      branchId: m.branch_id,
+      revisionNumber: m.revision_number,
+      supersededByBranchId: m.superseded_by_branch_id ?? null,
+      status: m.status,
+      contextMeta: m.context_meta ?? null,
+      wasCancelled: m.status === 'cancelled',
+    }));
+
+  const applyConversationDetail = (detail: ConversationDetail) => {
+    setBranches(detail.branches || []);
+    setActiveBranchId(detail.active_branch_id || 'main');
+    setMessages(mapBackendMessages(detail.messages || []));
+  };
+
   // Load persisted messages whenever user picks a sidebar thread (or clears for New Chat)
   useEffect(() => {
     if (isSendingRef.current) return;
 
     if (!activeConversationId) {
       setMessages([]);
+      setBranches([]);
+      setActiveBranchId('main');
+      setEditingMsgId(null);
       return;
     }
 
@@ -270,25 +327,13 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
       .get(activeConversationId)
       .then((detail) => {
         if (cancelled) return;
-        const mapped: Message[] = (detail.messages || []).map((m) => ({
-          id: String(m.id),
-          role: m.role,
-          content: m.content,
-          timestamp: m.created_at
-            ? new Date(m.created_at.includes('T') ? m.created_at : m.created_at.replace(' ', 'T') + 'Z').toLocaleTimeString([], {
-                hour: '2-digit',
-                minute: '2-digit',
-              })
-            : '',
-          model: m.model_name || undefined,
-          provider: m.provider || undefined,
-          isMock: m.provider === 'mock',
-          tps: m.tokens_per_second || undefined,
-        }));
-        setMessages(mapped);
+        applyConversationDetail(detail);
       })
       .catch(() => {
-        if (!cancelled) setMessages([]);
+        if (!cancelled) {
+          setMessages([]);
+          setBranches([]);
+        }
       });
 
     return () => {
@@ -430,152 +475,304 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
     }
   };
 
-  const handleSend = async (overridePrompt?: string) => {
-    const promptText = (overridePrompt ?? input).trim();
-    if (!promptText || isBusy) return;
-    onDismissSwitchError();
+  const isSyntheticOrInvalidHistory = (m: Message) => {
+    if (m.status === 'outdated' || m.status === 'superseded' || m.status === 'deleted') {
+      return true;
+    }
+    if (m.status === 'failed' || m.status === 'cancelled' || m.wasCancelled) {
+      return true;
+    }
+    if (m.role !== 'assistant') return false;
+    const txt = (m.content || '').trim();
+    return txt.startsWith('[Notice:') || txt.startsWith('[Inference error:') || txt === '[Stopped]' || !txt;
+  };
 
-    const isDirectUserTyped = overridePrompt === undefined && !nonActionDraftRef.current;
-    nonActionDraftRef.current = false;
-    persistDraft(activeConversationId, '');
-
+  const generateAssistantReplyForPrompt = async (opts: {
+    convId: string | null;
+    promptText: string;
+    priorHistory: Message[];
+    userMsg: Message;
+    assistantMsgId: string;
+    isDirectUserTyped: boolean;
+    targetBranchId?: string;
+  }) => {
+    const { convId, promptText, priorHistory, userMsg, assistantMsgId, isDirectUserTyped, targetBranchId } = opts;
     const isConfirmed = Boolean(confirmedRestrictedModels[selectedModel]);
-    const userMsg: Message = {
-      id: `msg-${Date.now()}`,
-      role: 'user',
-      content: promptText,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-    };
 
-    const assistantMsgId = `ai-${Date.now()}`;
-    const isOfflineMock = Boolean(providerStatus?.is_mock_fallback || providerStatus?.active_provider_id === 'mock');
-    const assistantPlaceholder: Message = {
-      id: assistantMsgId,
-      role: 'assistant',
-      content: '',
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      model: selectedModel,
-      provider: providerStatus?.active_provider_id,
-      isMock: isOfflineMock,
-    };
+    // Contextual Screen Vision path when user explicitly attached a confirmed screen capture
+    if (attachedScreenContext?.captureId && window.nexusAPI?.companion?.visionStream) {
+      setScreenContextNotice(null);
+      try {
+        const metaCheck = await window.nexusAPI.companion.captureGetMeta?.();
+        const meta = metaCheck?.meta;
+        const genMatch =
+          attachedScreenContext.generationSeq == null ||
+          meta?.generationSeq === attachedScreenContext.generationSeq;
+        if (!meta || meta.captureId !== attachedScreenContext.captureId || !genMatch || !meta.confirmed) {
+          const expiredMsg =
+            '[Notice: Attached screen capture expired or was cleared from RAM. Click Retake or Clear Context before sending.]';
+          setScreenContextNotice('Attached screen capture is no longer active in RAM.');
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === assistantMsgId ? { ...m, content: expiredMsg, status: 'failed' } : m
+            )
+          );
+          if (convId) {
+            try {
+              const saved = await api.conversations.appendMessage(convId, {
+                role: 'assistant',
+                content: expiredMsg,
+                status: 'failed',
+                branch_id: targetBranchId,
+              });
+              if (saved?.id) {
+                setMessages((prev) => prev.map((m) => (m.id === assistantMsgId ? { ...m, id: String(saved.id) } : m)));
+              }
+            } catch (_) {}
+          }
+          return;
+        }
 
-    const priorHistory = messages;
-    setMessages((prev) => [...prev, userMsg, assistantPlaceholder]);
-    if (!overridePrompt) setInput('');
+        const requestId =
+          typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+            ? crypto.randomUUID()
+            : `chatvis-${Date.now()}`;
+        const visionHistory = priorHistory
+          .filter((m) => !isSyntheticOrInvalidHistory(m) && (m.role === 'user' || m.role === 'assistant'))
+          .filter((m) => m.contextMeta?.capture_id === attachedScreenContext.captureId)
+          .slice(-10)
+          .map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content }));
 
-    isSendingRef.current = true;
-    setIsGenerating(true);
-    onBusyChange(true);
+        let streamedText = '';
+        let streamedModel = 'moondream:latest';
+        const offStream = window.nexusAPI.companion.onVisionStreamEvent?.((evt) => {
+          if (!evt || evt.requestId !== requestId) return;
+          if (evt.captureId && evt.captureId !== attachedScreenContext.captureId) return;
+          if (
+            typeof evt.captureGenerationSeq === 'number' &&
+            attachedScreenContext.generationSeq != null &&
+            evt.captureGenerationSeq !== attachedScreenContext.generationSeq
+          ) {
+            return;
+          }
+          if (evt.event === 'token' && typeof evt.token === 'string') {
+            streamedText += evt.token;
+            streamedModel = evt.model || streamedModel;
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantMsgId
+                  ? { ...m, content: streamedText, model: streamedModel, provider: 'ollama', isMock: false }
+                  : m
+              )
+            );
+          }
+        });
 
-    let convId = activeConversationId;
-    try {
-      if (!convId) {
-        const created = await api.conversations.create('New Chat', selectedModel, activeProject?.id);
-        convId = created.id;
-        onConversationCreated(convId);
+        try {
+          const vRes = await window.nexusAPI.companion.visionStream({
+            captureId: attachedScreenContext.captureId,
+            prompt: promptText,
+            requestId,
+            retentionMode: attachedScreenContext.retentionMode || 'ttl_5m',
+            history: visionHistory,
+          });
+          if (vRes?.ok && String(vRes?.reply || '').trim()) {
+            const replyStr = String(vRes.reply);
+            const usedModel = vRes.model || streamedModel;
+            const usedTps = vRes.usage?.tokens_per_second;
+            const ctxMeta: ScreenContextMetadata = {
+              capture_id: attachedScreenContext.captureId || undefined,
+              generation_seq: attachedScreenContext.generationSeq ?? undefined,
+              capture_mode: attachedScreenContext.mode || undefined,
+              source_label: attachedScreenContext.sourceLabel,
+              captured_at: attachedScreenContext.capturedAt,
+              normalized_dimensions: vRes.normalized_dimensions,
+              model: usedModel,
+            };
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantMsgId
+                  ? {
+                      ...m,
+                      content: replyStr,
+                      model: usedModel,
+                      provider: vRes.provider || 'ollama',
+                      isMock: Boolean(vRes.is_mock_response),
+                      tps: usedTps,
+                      status: 'completed',
+                      contextMeta: ctxMeta,
+                    }
+                  : m
+              )
+            );
+            if (convId) {
+              try {
+                const saved = await api.conversations.appendMessage(convId, {
+                  role: 'assistant',
+                  content: replyStr,
+                  model_name: usedModel,
+                  provider: vRes.provider || 'ollama',
+                  tokens_per_second: usedTps,
+                  branch_id: targetBranchId,
+                  status: 'completed',
+                  context_meta: ctxMeta,
+                });
+                if (saved?.id) {
+                  setMessages((prev) =>
+                    prev.map((m) => (m.id === assistantMsgId ? { ...m, id: String(saved.id) } : m))
+                  );
+                }
+                onConversationUpdated();
+              } catch (_) {}
+            }
+            if (!vRes.captureRetained) {
+              onClearScreenContext?.();
+            } else if (vRes.captureMeta && onAttachScreenContext) {
+              onAttachScreenContext({
+                ...attachedScreenContext,
+                retentionMode: vRes.retentionMode || attachedScreenContext.retentionMode,
+                expiresAt: vRes.captureMeta.expiresAt ?? attachedScreenContext.expiresAt,
+                stale: Boolean(vRes.captureMeta.stale),
+                warningText: vRes.captureMeta.warningText ?? null,
+              });
+            }
+            return;
+          }
+
+          const errContent = `[Notice: ${vRes?.error || 'Vision query failed; capture preserved for retry.'}]`;
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === assistantMsgId ? { ...m, content: errContent, status: 'failed' } : m
+            )
+          );
+          if (convId) {
+            try {
+              const saved = await api.conversations.appendMessage(convId, {
+                role: 'assistant',
+                content: errContent,
+                status: 'failed',
+                branch_id: targetBranchId,
+              });
+              if (saved?.id) {
+                setMessages((prev) => prev.map((m) => (m.id === assistantMsgId ? { ...m, id: String(saved.id) } : m)));
+              }
+            } catch (_) {}
+          }
+          return;
+        } finally {
+          if (offStream) offStream();
+        }
+      } catch (err: any) {
+        const errContent = `[Notice: ${err?.message || 'Screen vision request failed.'}]`;
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantMsgId ? { ...m, content: errContent, status: 'failed' } : m
+          )
+        );
+        return;
       }
-      await api.conversations.appendMessage(convId, {
-        role: 'user',
-        content: promptText,
-        model_name: selectedModel,
-      });
-      onConversationUpdated();
-    } catch (_) {}
+    }
 
     // Level 2 Action Layer BEFORE chat LLM (strictly only on direct UI-typed messages)
-    try {
-      const routeRes = await api.actions.route(
-        promptText,
-        isDirectUserTyped ? 'user_typed' : 'attached_context'
-      );
-      if (routeRes.handled) {
-        const replyText = routeRes.reply || 'Done.';
-        const webStep = routeRes.steps?.find((s) => s.action === 'open_url');
-        setMessages((prev) =>
-          prev.map((m) =>
-            m.id === assistantMsgId
-              ? {
-                  ...m,
-                  content: replyText,
-                  model: 'level2-actions',
-                  provider: 'actions',
-                  isMock: false,
-                  planCard:
-                    routeRes.mode === 'plan_pending' && routeRes.plan_id && routeRes.steps
-                      ? {
-                          planId: routeRes.plan_id,
-                          steps: routeRes.steps,
-                          status: 'pending',
-                          editableQuery: webStep?.editable_query || webStep?.target || '',
-                          isEditing: false,
-                        }
-                      : undefined,
-                  suggestionCard:
-                    routeRes.mode === 'needs_confirmation' && routeRes.suggestion
-                      ? { suggestion: routeRes.suggestion, status: 'pending' }
-                      : undefined,
-                  unsupportedAppName:
-                    routeRes.mode === 'unsupported_app' ? routeRes.target || '' : undefined,
-                }
-              : m
-          )
-        );
-        if (convId) {
-          try {
-            await api.conversations.appendMessage(convId, {
-              role: 'assistant',
-              content: replyText,
-              model_name: 'level2-actions',
-              provider: 'actions',
-            });
-            onConversationUpdated();
-          } catch (_) {}
+    if (isDirectUserTyped) {
+      try {
+        const routeRes = await api.actions.route(promptText, 'user_typed');
+        if (routeRes.handled) {
+          const replyText = routeRes.reply || 'Done.';
+          const webStep = routeRes.steps?.find((s) => s.action === 'open_url');
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === assistantMsgId
+                ? {
+                    ...m,
+                    content: replyText,
+                    model: 'level2-actions',
+                    provider: 'actions',
+                    isMock: false,
+                    status: 'completed',
+                    planCard:
+                      routeRes.mode === 'plan_pending' && routeRes.plan_id && routeRes.steps
+                        ? {
+                            planId: routeRes.plan_id,
+                            steps: routeRes.steps,
+                            status: 'pending',
+                            editableQuery: webStep?.editable_query || webStep?.target || '',
+                            isEditing: false,
+                          }
+                        : undefined,
+                    suggestionCard:
+                      routeRes.mode === 'needs_confirmation' && routeRes.suggestion
+                        ? { suggestion: routeRes.suggestion, status: 'pending' }
+                        : undefined,
+                    unsupportedAppName:
+                      routeRes.mode === 'unsupported_app' ? routeRes.target || '' : undefined,
+                  }
+                : m
+            )
+          );
+          if (convId) {
+            try {
+              const saved = await api.conversations.appendMessage(convId, {
+                role: 'assistant',
+                content: replyText,
+                model_name: 'level2-actions',
+                provider: 'actions',
+                branch_id: targetBranchId,
+                status: 'completed',
+              });
+              if (saved?.id) {
+                setMessages((prev) =>
+                  prev.map((m) => (m.id === assistantMsgId ? { ...m, id: String(saved.id) } : m))
+                );
+              }
+              onConversationUpdated();
+            } catch (_) {}
+          }
+          return;
         }
-        isSendingRef.current = false;
-        setIsGenerating(false);
-        onBusyChange(false);
-        return;
-      }
-    } catch (_) {}
+      } catch (_) {}
 
-    // Self-Knowledge Router BEFORE chat LLM (active engine/models, free RAM/CPU, limits, recent logs)
-    try {
-      const selfRes = await api.system.selfQuery(
-        promptText,
-        isDirectUserTyped ? 'user_typed' : 'attached_context'
-      );
-      if (selfRes.handled && selfRes.reply) {
-        setMessages((prev) =>
-          prev.map((m) =>
-            m.id === assistantMsgId
-              ? {
-                  ...m,
-                  content: selfRes.reply || '',
-                  model: 'nexus-telemetry',
-                  provider: 'system',
-                  isMock: false,
-                  decisionReason: `Live NEXUS state (${selfRes.stage || 'stage_a'}: ${selfRes.intent})`,
-                }
-              : m
-          )
-        );
-        if (convId) {
-          try {
-            await api.conversations.appendMessage(convId, {
-              role: 'assistant',
-              content: selfRes.reply,
-              model_name: 'nexus-telemetry',
-              provider: 'system',
-            });
-            onConversationUpdated();
-          } catch (_) {}
+      // Self-Knowledge Router BEFORE chat LLM
+      try {
+        const selfRes = await api.system.selfQuery(promptText, 'user_typed');
+        if (selfRes.handled && selfRes.reply) {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === assistantMsgId
+                ? {
+                    ...m,
+                    content: selfRes.reply || '',
+                    model: 'nexus-telemetry',
+                    provider: 'system',
+                    isMock: false,
+                    status: 'completed',
+                    decisionReason: `Live NEXUS state (${selfRes.stage || 'stage_a'}: ${selfRes.intent})`,
+                  }
+                : m
+            )
+          );
+          if (convId) {
+            try {
+              const saved = await api.conversations.appendMessage(convId, {
+                role: 'assistant',
+                content: selfRes.reply,
+                model_name: 'nexus-telemetry',
+                provider: 'system',
+                branch_id: targetBranchId,
+                status: 'completed',
+              });
+              if (saved?.id) {
+                setMessages((prev) =>
+                  prev.map((m) => (m.id === assistantMsgId ? { ...m, id: String(saved.id) } : m))
+                );
+              }
+              onConversationUpdated();
+            } catch (_) {}
+          }
+          return;
         }
-        isSendingRef.current = false;
-        setIsGenerating(false);
-        onBusyChange(false);
-        return;
-      }
-    } catch (_) {}
+      } catch (_) {}
+    }
 
     const controller = new AbortController();
     abortControllerRef.current = controller;
@@ -626,15 +823,10 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
     let finalProvider: string | undefined = providerStatus?.active_provider_id;
     let finalTps: number | undefined;
     let finalEvalCount: number | undefined;
+    let finalStatus: 'completed' | 'failed' | 'cancelled' = 'completed';
 
     try {
-      const isSyntheticNotice = (m: Message) => {
-        if (m.role !== 'assistant') return false;
-        const txt = (m.content || '').trim();
-        return txt.startsWith('[Notice:') || txt.startsWith('[Inference error:') || txt === '[Stopped]';
-      };
-
-      const chatHistory = [...priorHistory.filter((m) => !isSyntheticNotice(m)), userMsg].map((m) => ({
+      const chatHistory = [...priorHistory.filter((m) => !isSyntheticOrInvalidHistory(m)), userMsg].map((m) => ({
         role: m.role,
         content: m.content,
       }));
@@ -643,9 +835,10 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
         chatHistory,
         (chunk) => {
           if (chunk.error) {
+            finalStatus = 'failed';
             finalReplyText = finalReplyText ? `${finalReplyText}\n\n[Notice: ${chunk.error}]` : `[Notice: ${chunk.error}]`;
             setMessages((prev) =>
-              prev.map((m) => (m.id === assistantMsgId ? { ...m, content: finalReplyText } : m))
+              prev.map((m) => (m.id === assistantMsgId ? { ...m, content: finalReplyText, status: 'failed' } : m))
             );
             return;
           }
@@ -690,6 +883,7 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
                         provider: finalProvider,
                         isMock: chunk.is_mock ?? chunk.provider === 'mock',
                         decisionReason: routeReason,
+                        status: 'completed',
                       }
                     : m
                 )
@@ -703,22 +897,24 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
       );
     } catch (err: any) {
       if (err.name === 'AbortError') {
+        finalStatus = 'cancelled';
         finalReplyText = finalReplyText ? `${finalReplyText}\n\n[Stopped]` : '[Stopped]';
         setMessages((prev) =>
           prev.map((m) =>
             m.id === assistantMsgId
-              ? { ...m, wasCancelled: true, tps: undefined, content: finalReplyText }
+              ? { ...m, wasCancelled: true, status: 'cancelled', tps: undefined, content: finalReplyText }
               : m
           )
         );
       } else {
+        finalStatus = 'failed';
         finalReplyText = finalReplyText
           ? `${finalReplyText}\n\n[Inference error: ${err.message}]`
           : `[Inference error: ${err.message}]`;
         setMessages((prev) =>
           prev.map((m) =>
             m.id === assistantMsgId
-              ? { ...m, tps: undefined, content: finalReplyText }
+              ? { ...m, status: 'failed', tps: undefined, content: finalReplyText }
               : m
           )
         );
@@ -726,19 +922,26 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
     } finally {
       if (convId && finalReplyText.trim()) {
         try {
-          await api.conversations.appendMessage(convId, {
+          const saved = await api.conversations.appendMessage(convId, {
             role: 'assistant',
             content: finalReplyText,
             model_name: finalModel,
             provider: finalProvider,
             tokens_per_second: finalTps,
             eval_count: finalEvalCount,
+            branch_id: targetBranchId,
+            status: finalStatus,
           });
+          if (saved?.id) {
+            setMessages((prev) =>
+              prev.map((m) => (m.id === assistantMsgId ? { ...m, id: String(saved.id), status: finalStatus } : m))
+            );
+          }
           onConversationUpdated();
         } catch (_) {}
       }
 
-      if (isDirectUserTyped) {
+      if (isDirectUserTyped && finalStatus === 'completed') {
         try {
           const sug = await api.memory.suggestExtract(promptText);
           if (sug.candidates && sug.candidates.length > 0) {
@@ -759,13 +962,256 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
       if (cat?.selected_model) {
         onUpdateModelSync(cat.selected_model);
       }
-
       abortControllerRef.current = null;
-      isSendingRef.current = false;
       onActiveRoutedModelChange?.(null);
+    }
+  };
+
+  const handleSend = async (overridePrompt?: string) => {
+    const promptText = (overridePrompt ?? input).trim();
+    if (!promptText || isBusy) return;
+    onDismissSwitchError();
+
+    const isDirectUserTyped = overridePrompt === undefined && !nonActionDraftRef.current;
+    nonActionDraftRef.current = false;
+    persistDraft(activeConversationId, '');
+
+    const userMsg: Message = {
+      id: `msg-${Date.now()}`,
+      role: 'user',
+      content: promptText,
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      contextMeta: attachedScreenContext?.captureId
+        ? {
+            capture_id: attachedScreenContext.captureId,
+            generation_seq: attachedScreenContext.generationSeq ?? undefined,
+            capture_mode: attachedScreenContext.mode ?? undefined,
+            source_label: attachedScreenContext.sourceLabel,
+            captured_at: attachedScreenContext.capturedAt,
+          }
+        : undefined,
+    };
+
+    const assistantMsgId = `ai-${Date.now()}`;
+    const isOfflineMock = Boolean(providerStatus?.is_mock_fallback || providerStatus?.active_provider_id === 'mock');
+    const assistantPlaceholder: Message = {
+      id: assistantMsgId,
+      role: 'assistant',
+      content: '',
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      model: selectedModel,
+      provider: providerStatus?.active_provider_id,
+      isMock: isOfflineMock,
+      status: 'generating',
+    };
+
+    const priorHistory = messages;
+    setMessages((prev) => [...prev, userMsg, assistantPlaceholder]);
+    if (!overridePrompt) setInput('');
+
+    isSendingRef.current = true;
+    setIsGenerating(true);
+    onBusyChange(true);
+
+    let convId = activeConversationId;
+    try {
+      if (!convId) {
+        const created = await api.conversations.create('New Chat', selectedModel, activeProject?.id);
+        convId = created.id;
+        onConversationCreated(convId);
+      }
+      const savedUser = await api.conversations.appendMessage(convId, {
+        role: 'user',
+        content: promptText,
+        model_name: selectedModel,
+        branch_id: activeBranchId,
+        context_meta: userMsg.contextMeta || undefined,
+      });
+      if (savedUser?.id) {
+        userMsg.id = String(savedUser.id);
+        setMessages((prev) =>
+          prev.map((m) => (m === userMsg || m.content === promptText && m.role === 'user' && m.id.startsWith('msg-') ? { ...m, id: String(savedUser.id) } : m))
+        );
+      }
+      onConversationUpdated();
+    } catch (_) {}
+
+    try {
+      await generateAssistantReplyForPrompt({
+        convId,
+        promptText,
+        priorHistory,
+        userMsg,
+        assistantMsgId,
+        isDirectUserTyped,
+        targetBranchId: activeBranchId,
+      });
+    } finally {
+      isSendingRef.current = false;
       setIsGenerating(false);
       setIsStopping(false);
       onBusyChange(false);
+    }
+  };
+
+  const handleSaveEditedMessage = async (msgId: string) => {
+    const trimmed = editingDraft.trim();
+    if (!trimmed || !activeConversationId || isBusy) return;
+    isSendingRef.current = true;
+    setIsGenerating(true);
+    onBusyChange(true);
+    try {
+      const res = await api.conversations.editMessage(activeConversationId, msgId, trimmed);
+      setEditingMsgId(null);
+      setEditingDraft('');
+      applyConversationDetail(res.conversation);
+      onConversationUpdated();
+
+      const updatedMsgs = mapBackendMessages(res.conversation.messages || []);
+      const editedUserMsg = updatedMsgs[updatedMsgs.length - 1];
+      if (!editedUserMsg || editedUserMsg.role !== 'user') return;
+
+      const assistantMsgId = `ai-${Date.now()}`;
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: assistantMsgId,
+          role: 'assistant',
+          content: '',
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          model: selectedModel,
+          provider: providerStatus?.active_provider_id,
+          status: 'generating',
+        },
+      ]);
+
+      await generateAssistantReplyForPrompt({
+        convId: activeConversationId,
+        promptText: trimmed,
+        priorHistory: updatedMsgs.slice(0, -1),
+        userMsg: editedUserMsg,
+        assistantMsgId,
+        isDirectUserTyped: true,
+        targetBranchId: res.new_branch_id,
+      });
+    } catch (_) {
+    } finally {
+      isSendingRef.current = false;
+      setIsGenerating(false);
+      setIsStopping(false);
+      onBusyChange(false);
+    }
+  };
+
+  const handleRegenerateMessage = async (msgId: string) => {
+    if (!activeConversationId || isBusy) return;
+    isSendingRef.current = true;
+    setIsGenerating(true);
+    onBusyChange(true);
+    try {
+      const prep = await api.conversations.regenerateMessage(activeConversationId, msgId);
+      applyConversationDetail(prep.conversation);
+      onConversationUpdated();
+
+      const remaining = mapBackendMessages(prep.conversation.messages || []);
+      const lastUser = [...remaining].reverse().find((m) => m.role === 'user');
+      if (!lastUser) return;
+
+      const userIdx = remaining.findIndex((m) => m.id === lastUser.id);
+      const prior = userIdx >= 0 ? remaining.slice(0, userIdx) : [];
+      const assistantMsgId = `ai-${Date.now()}`;
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: assistantMsgId,
+          role: 'assistant',
+          content: '',
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          model: selectedModel,
+          provider: providerStatus?.active_provider_id,
+          status: 'generating',
+        },
+      ]);
+
+      await generateAssistantReplyForPrompt({
+        convId: activeConversationId,
+        promptText: lastUser.content,
+        priorHistory: prior,
+        userMsg: lastUser,
+        assistantMsgId,
+        isDirectUserTyped: false,
+        targetBranchId: prep.active_branch_id,
+      });
+    } catch (_) {
+    } finally {
+      isSendingRef.current = false;
+      setIsGenerating(false);
+      setIsStopping(false);
+      onBusyChange(false);
+    }
+  };
+
+  const handleDeleteMessage = async (msgId: string) => {
+    if (!activeConversationId || isBusy) return;
+    try {
+      const res = await api.conversations.deleteMessage(activeConversationId, msgId);
+      applyConversationDetail(res.conversation);
+      onConversationUpdated();
+    } catch (_) {
+      setMessages((prev) => prev.filter((m) => m.id !== msgId));
+    }
+  };
+
+  const handleSelectBranch = async (branchId: string) => {
+    if (!activeConversationId || isBusy || branchId === activeBranchId) return;
+    try {
+      const detail = await api.conversations.selectBranch(activeConversationId, branchId);
+      applyConversationDetail(detail);
+      onConversationUpdated();
+    } catch (_) {}
+  };
+
+  const handleAttachScreenFromChat = async () => {
+    setHelperMenuOpen(false);
+    if (!window.nexusAPI?.companion?.captureStartRegion && !window.nexusAPI?.companion?.captureListSources) return;
+    setScreenContextNotice(null);
+    try {
+      const sources = await window.nexusAPI.companion.captureListSources?.();
+      const firstDisplay = sources?.displays?.[0];
+      if (!firstDisplay?.sourceId || !window.nexusAPI.companion.captureScreen) {
+        setScreenContextNotice('No display available for capture.');
+        return;
+      }
+      const res = await window.nexusAPI.companion.captureScreen({
+        mode: 'display',
+        sourceId: firstDisplay.sourceId,
+      });
+      if (!res?.ok || !res.capture) {
+        setScreenContextNotice(res?.error || 'Could not capture display.');
+        return;
+      }
+      const conf = await window.nexusAPI.companion.captureConfirm?.(res.capture.captureId, 'ttl_5m');
+      if (!conf?.ok) {
+        setScreenContextNotice(conf?.error || 'Could not confirm capture.');
+        return;
+      }
+      onAttachScreenContext?.({
+        captureId: res.capture.captureId,
+        generationSeq: conf.generationSeq ?? res.capture.generationSeq ?? null,
+        mode: res.capture.mode,
+        sourceLabel: res.capture.sourceLabel,
+        width: res.capture.width,
+        height: res.capture.height,
+        scaleFactor: res.capture.scaleFactor,
+        confirmed: true,
+        capturedAt: res.capture.createdAt,
+        retentionMode: conf.retentionMode || 'ttl_5m',
+        expiresAt: conf.expiresAt ?? res.capture.expiresAt ?? null,
+        stale: false,
+        warningText: null,
+      });
+    } catch (err: any) {
+      setScreenContextNotice(err?.message || 'Screen capture failed.');
     }
   };
 
@@ -881,6 +1327,32 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
       {/* Center Message Canvas */}
       <div className="flex-1 overflow-y-auto px-6 py-6">
         <div className="max-w-4xl mx-auto w-full space-y-5">
+          {branches.length > 1 && (
+            <div className="px-4 py-2 rounded-2xl vision-pill flex items-center justify-between gap-2 text-xs">
+              <span className="inline-flex items-center gap-1.5 font-medium text-spatial-ink">
+                <GitBranch className="w-3.5 h-3.5 text-spatial-teal" />
+                <span>Conversation Revisions</span>
+              </span>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {branches.map((br) => (
+                  <button
+                    key={br.id}
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => void handleSelectBranch(br.id)}
+                    className={`px-2.5 py-0.5 rounded-full font-medium transition-colors ${
+                      br.id === activeBranchId
+                        ? 'bg-spatial-ink text-spatial-inv'
+                        : 'vision-field text-spatial-muted hover:text-spatial-ink'
+                    }`}
+                  >
+                    {br.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           {messages.length === 0 ? (
             <div className="pt-16 pb-6 flex flex-col items-center text-center space-y-3 select-none">
               <div className="w-14 h-14 rounded-full vision-pill flex items-center justify-center shadow-md">
@@ -896,10 +1368,92 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
           ) : (
             messages.map((m) =>
               m.role === 'user' ? (
-                <div key={m.id} className="flex flex-col items-end gap-2">
-                  <div className="max-w-xl px-5 py-3.5 rounded-2xl bg-[#1D1D1F] dark:bg-spatial-blue text-white text-sm leading-relaxed shadow-md whitespace-pre-wrap">
-                    {m.content}
-                  </div>
+                <div key={m.id} className="flex flex-col items-end gap-1.5">
+                  {editingMsgId === m.id ? (
+                    <div className="max-w-xl w-full rounded-2xl vision-pill p-3.5 space-y-2.5">
+                      <textarea
+                        rows={3}
+                        value={editingDraft}
+                        onChange={(e) => setEditingDraft(e.target.value)}
+                        aria-label="Edit user prompt"
+                        className="w-full rounded-xl vision-field px-3 py-2 text-sm text-spatial-ink focus:outline-none resize-y"
+                      />
+                      <div className="flex items-center justify-end gap-2 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingMsgId(null);
+                            setEditingDraft('');
+                          }}
+                          className="px-3 py-1 rounded-full vision-field text-spatial-muted hover:text-spatial-ink"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!editingDraft.trim() || isBusy}
+                          onClick={() => void handleSaveEditedMessage(m.id)}
+                          className="px-3.5 py-1 rounded-full bg-spatial-ink text-spatial-inv font-medium hover:opacity-90 disabled:opacity-40"
+                        >
+                          Save &amp; Fork Revision
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="max-w-xl px-5 py-3.5 rounded-2xl bg-[#1D1D1F] dark:bg-spatial-blue text-white text-sm leading-relaxed shadow-md whitespace-pre-wrap">
+                        {m.content}
+                      </div>
+                      <div className="flex items-center gap-1.5 text-[11px] text-spatial-muted">
+                        {m.contextMeta?.source_label && (
+                          <span className="px-2 py-0.5 rounded-full vision-field text-spatial-teal">
+                            Screen: {m.contextMeta.source_label}
+                          </span>
+                        )}
+                        {(m.status === 'outdated' || m.supersededByBranchId) && (
+                          <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-spatial-amber font-medium">
+                            Outdated (Superseded)
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyMessage(m.id, m.content)}
+                          className="px-2 py-0.5 rounded-full hover:bg-[var(--spatial-soft)] inline-flex items-center gap-1 text-spatial-muted hover:text-spatial-ink"
+                          title="Copy prompt"
+                        >
+                          {copiedMsgId === m.id ? <Check className="w-3 h-3 text-spatial-green" /> : <Copy className="w-3 h-3" />}
+                          <span>{copiedMsgId === m.id ? 'Copied' : 'Copy'}</span>
+                        </button>
+                        {activeConversationId && !String(m.id).startsWith('msg-') && (
+                          <>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => {
+                                setEditingMsgId(m.id);
+                                setEditingDraft(m.content);
+                              }}
+                              className="px-2 py-0.5 rounded-full hover:bg-[var(--spatial-soft)] inline-flex items-center gap-1 text-spatial-muted hover:text-spatial-ink disabled:opacity-40"
+                              title="Edit prompt and branch revision"
+                            >
+                              <Edit3 className="w-3 h-3" />
+                              <span>Edit</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleDeleteMessage(m.id)}
+                              className="px-2 py-0.5 rounded-full hover:bg-[var(--spatial-soft)] inline-flex items-center gap-1 text-spatial-muted hover:text-spatial-red disabled:opacity-40"
+                              title="Delete message"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>Delete</span>
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </>
+                  )}
                 </div>
               ) : (
                 <div key={m.id} className="vision-pill rounded-2xl p-5 sm:p-6 flex flex-col gap-3.5">
@@ -912,6 +1466,16 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
                         {m.isMock ? 'Mock' : m.model || selectedModel}
                         {m.tps && !m.wasCancelled ? ` · ${m.tps} tok/s` : ''}
                       </span>
+                      {(m.status === 'outdated' || m.supersededByBranchId) && (
+                        <button
+                          type="button"
+                          onClick={() => m.supersededByBranchId && void handleSelectBranch(m.supersededByBranchId)}
+                          className="text-[11px] px-2 py-0.5 rounded-full bg-amber-500/20 text-spatial-amber font-medium hover:opacity-80"
+                          title="Superseded by a newer revision branch"
+                        >
+                          Outdated · View Revision
+                        </button>
+                      )}
                       {m.decisionReason && (
                         <span className="text-[11px] text-spatial-muted truncate hidden md:inline" title={m.decisionReason}>
                           · {m.decisionReason}
@@ -920,7 +1484,7 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
                     </div>
 
                     {m.content && (
-                      <div className="flex items-center gap-1.5 text-xs shrink-0">
+                      <div className="flex items-center gap-1.5 text-xs shrink-0 flex-wrap">
                         <button
                           type="button"
                           onClick={() => void handleToggleReadAloud(m.id, m.content)}
@@ -957,6 +1521,47 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
                             </>
                           )}
                         </button>
+                        {activeConversationId && !String(m.id).startsWith('ai-') && (
+                          <>
+                            {(m.status === 'failed' ||
+                              m.wasCancelled ||
+                              m.content.startsWith('[Notice:') ||
+                              m.content.startsWith('[Inference error:') ||
+                              m.content === '[Stopped]') ? (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => void handleRegenerateMessage(m.id)}
+                                className="px-2.5 py-1 rounded-full bg-[var(--spatial-soft)] hover:bg-[var(--spatial-soft-hover)] text-spatial-amber font-medium inline-flex items-center gap-1 disabled:opacity-40"
+                                title="Retry failed or interrupted response"
+                              >
+                                <RotateCcw className="w-3 h-3" />
+                                <span>Retry</span>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => void handleRegenerateMessage(m.id)}
+                                className="px-2.5 py-1 rounded-full bg-[var(--spatial-soft)] hover:bg-[var(--spatial-soft-hover)] text-spatial-ink font-medium inline-flex items-center gap-1 disabled:opacity-40"
+                                title="Regenerate response cleanly"
+                              >
+                                <RefreshCw className="w-3 h-3 text-spatial-teal" />
+                                <span>Regenerate</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleDeleteMessage(m.id)}
+                              className="px-2.5 py-1 rounded-full bg-[var(--spatial-soft)] hover:bg-[var(--spatial-soft-hover)] text-spatial-muted hover:text-spatial-red font-medium inline-flex items-center gap-1 disabled:opacity-40"
+                              title="Delete response"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>Delete</span>
+                            </button>
+                          </>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1207,6 +1812,55 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
 
       {/* Bottom Detached Floating Smoked-Glass Composer Zone */}
       <div className="px-6 pb-5 pt-2 max-w-3xl mx-auto w-full space-y-2.5 shrink-0">
+        {attachedScreenContext && (
+          <div className="vision-pill rounded-2xl px-4 py-2.5 flex items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Camera className="w-4 h-4 text-spatial-teal shrink-0" />
+              <div className="min-w-0">
+                <div className="font-semibold text-spatial-ink truncate">
+                  Screen Context: {attachedScreenContext.sourceLabel}
+                  {attachedScreenContext.width && attachedScreenContext.height
+                    ? ` (${attachedScreenContext.width}×${attachedScreenContext.height})`
+                    : ''}
+                </div>
+                <div className="text-[11px] text-spatial-muted truncate">
+                  {screenContextNotice ||
+                    attachedScreenContext.warningText ||
+                    (attachedScreenContext.answerSummary
+                      ? `From MINI BLOB: "${attachedScreenContext.answerSummary.slice(0, 72)}..."`
+                      : 'Confirmed in local RAM · Follow-up questions use this capture')}
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {window.nexusAPI?.companion?.captureScreen && (
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => void handleAttachScreenFromChat()}
+                  className="px-2.5 py-1 rounded-full vision-field text-spatial-ink font-medium hover:opacity-80 disabled:opacity-40"
+                >
+                  Retake
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => {
+                  if (attachedScreenContext.captureId) {
+                    void window.nexusAPI?.companion?.captureDiscard?.(attachedScreenContext.captureId);
+                  }
+                  setScreenContextNotice(null);
+                  onClearScreenContext?.();
+                }}
+                className="px-2.5 py-1 rounded-full vision-field text-spatial-red font-medium hover:opacity-80 disabled:opacity-40"
+              >
+                Clear Context
+              </button>
+            </div>
+          </div>
+        )}
+
         {messages.length === 0 && (
           <div className="flex items-center justify-center flex-wrap gap-2">
             {promptPills.map((pill) => (
@@ -1277,6 +1931,16 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
                   <FileText className="w-3.5 h-3.5 text-spatial-teal" />
                   <span>Explain Selected File</span>
                 </button>
+                {window.nexusAPI?.companion?.captureScreen && (
+                  <button
+                    type="button"
+                    onClick={() => void handleAttachScreenFromChat()}
+                    className="w-full text-left px-3 py-2 rounded-xl text-xs text-spatial-ink hover:bg-[var(--spatial-soft)] flex items-center gap-2.5"
+                  >
+                    <Camera className="w-3.5 h-3.5 text-spatial-teal" />
+                    <span>Capture Screen Context</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => void handleExplainClipboard()}

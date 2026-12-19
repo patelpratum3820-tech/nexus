@@ -61,23 +61,27 @@ class TestHardwareSetupBatch4(unittest.TestCase):
         phi4 = cat_map["phi4-mini:latest"]
         coder7b = cat_map["qwen2.5-coder:7b"]
 
-        host_8 = {"ram_total_gb": 8.0, "disk_free_gb": 80.0}
-        host_16 = {"ram_total_gb": 16.0, "disk_free_gb": 80.0}
-        host_64 = {"ram_total_gb": 64.0, "disk_free_gb": 200.0}
-        host_low_disk = {"ram_total_gb": 64.0, "disk_free_gb": 2.0}
+        host_8 = {"ram_total_gb": 8.0, "ram_available_gb": 5.0, "disk_free_gb": 80.0, "gpu_type": "integrated"}
+        host_16 = {"ram_total_gb": 16.0, "ram_available_gb": 9.5, "disk_free_gb": 80.0, "gpu_type": "integrated"}
+        host_16_tight = {"ram_total_gb": 16.0, "ram_available_gb": 3.5, "disk_free_gb": 80.0, "gpu_type": "integrated"}
+        host_64 = {"ram_total_gb": 64.0, "ram_available_gb": 48.0, "disk_free_gb": 200.0, "gpu_type": "dedicated", "vram_dedicated_gb": 16.0}
+        host_unknown_ram = {"ram_total_gb": 8.0, "disk_free_gb": 80.0}
+        host_low_disk = {"ram_total_gb": 64.0, "ram_available_gb": 48.0, "disk_free_gb": 2.0}
 
-        self.assertEqual(classify_model_fit(gemma, host_8)["fit_status"], "recommended")
-        self.assertEqual(classify_model_fit(phi4, host_8)["fit_status"], "insufficient_resources")
-        self.assertEqual(classify_model_fit(coder7b, host_8)["fit_status"], "insufficient_resources")
+        self.assertEqual(classify_model_fit(gemma, host_8)["fit_status"], "compatible")
+        self.assertEqual(classify_model_fit(phi4, host_8)["fit_status"], "not_recommended")
+        self.assertEqual(classify_model_fit(coder7b, host_8)["fit_status"], "not_recommended")
+        self.assertEqual(classify_model_fit(gemma, host_unknown_ram)["fit_status"], "limited")
 
-        self.assertEqual(classify_model_fit(gemma, host_16)["fit_status"], "recommended")
-        self.assertEqual(classify_model_fit(phi4, host_16)["fit_status"], "heavy_restricted")
-        self.assertEqual(classify_model_fit(coder7b, host_16)["fit_status"], "insufficient_resources")
+        self.assertEqual(classify_model_fit(gemma, host_16)["fit_status"], "compatible")
+        self.assertEqual(classify_model_fit(phi4, host_16)["fit_status"], "compatible")
+        self.assertEqual(classify_model_fit(phi4, host_16_tight)["fit_status"], "limited")
+        self.assertEqual(classify_model_fit(coder7b, host_16)["fit_status"], "not_recommended")
 
-        self.assertEqual(classify_model_fit(coder7b, host_64)["fit_status"], "heavy_restricted")
+        self.assertEqual(classify_model_fit(coder7b, host_64)["fit_status"], "compatible")
         self.assertTrue(classify_model_fit(coder7b, host_64)["fits_hardware"])
 
-        self.assertEqual(classify_model_fit(coder7b, host_low_disk)["fit_status"], "insufficient_resources")
+        self.assertEqual(classify_model_fit(coder7b, host_low_disk)["fit_status"], "not_recommended")
         self.assertFalse(classify_model_fit(coder7b, host_low_disk)["fits_hardware"])
 
     def test_04_detect_hardware_reads_live_specs_not_hardcoded(self):
@@ -102,35 +106,41 @@ class TestHardwareSetupBatch4(unittest.TestCase):
             self.assertEqual(body["safe_max_model_param_b"], "7B")
 
     def test_05_setup_pull_rejects_unconfirmed_unlisted_or_low_disk(self):
-        # 1. Wrong input_source rejected
+        # 1. Spoofing input_source='user_typed' without backend HMAC token is rejected (403)
         r1 = self.client.post(
             "/api/ai/setup/pull",
-            json={"model_tag": "gemma3:1b", "confirm_license": True, "input_source": "web_page"},
+            json={"model_tag": "gemma3:1b", "confirm_license": True, "input_source": "user_typed"},
         )
-        self.assertEqual(r1.status_code, 400)
+        self.assertEqual(r1.status_code, 403)
 
-        # 2. License confirmation false rejected
+        # 2. License confirmation false rejected (400)
         r2 = self.client.post(
             "/api/ai/setup/pull",
-            json={"model_tag": "gemma3:1b", "confirm_license": False, "input_source": "user_typed"},
+            json={"model_tag": "gemma3:1b", "confirm_license": False},
         )
         self.assertEqual(r2.status_code, 400)
 
-        # 3. Unknown tag outside shipped catalog rejected
+        # 3. Unknown tag outside shipped catalog rejected (400)
         r3 = self.client.post(
             "/api/ai/setup/pull",
-            json={"model_tag": "random/untrusted-model:latest", "confirm_license": True, "input_source": "user_typed"},
+            json={"model_tag": "random/untrusted-model:latest", "confirm_license": True},
         )
         self.assertEqual(r3.status_code, 400)
 
-        # 4. Low disk space rejected before pulling
+        # 4. Low disk space rejected before pulling even with a valid one-time confirmation token
         with patch(
             "app.services.ai.setup.detect_live_host_hardware",
             return_value={"ram_total_gb": 16.0, "disk_free_gb": 1.0, "disk_drive": "E:\\"},
         ):
+            intent = self.client.post(
+                "/api/ai/setup/confirm-intent",
+                json={"action": "pull", "model_tag": "gemma3:1b"},
+            )
+            self.assertEqual(intent.status_code, 200)
+            tok = intent.json()["confirmation_token"]
             r4 = self.client.post(
                 "/api/ai/setup/pull",
-                json={"model_tag": "gemma3:1b", "confirm_license": True, "input_source": "user_typed"},
+                json={"model_tag": "gemma3:1b", "confirm_license": True, "confirmation_token": tok},
             )
             self.assertEqual(r4.status_code, 400)
 
@@ -154,16 +164,25 @@ class TestHardwareSetupBatch4(unittest.TestCase):
                 return_value={"ram_total_gb": 16.0, "ram_available_gb": 9.5, "disk_free_gb": 60.0, "disk_drive": "E:\\"},
             ),
             patch("app.services.ai.ollama.OllamaAIProvider.is_available", new=AsyncMock(return_value=True)),
+            patch("app.services.ai.ollama.OllamaAIProvider.get_version", new=AsyncMock(return_value="0.6.5")),
+            patch("app.services.ai.ollama.OllamaAIProvider.list_models", new=AsyncMock(return_value=[])),
             patch("app.services.ai.ollama.httpx.AsyncClient", return_value=mock_client),
             patch("app.services.ai.setup.run_local_model_benchmarks", new=AsyncMock(return_value=fake_bmark)) as bmark_mock,
         ):
+            intent = self.client.post(
+                "/api/ai/setup/confirm-intent",
+                json={"action": "pull", "model_tag": "gemma3:1b"},
+            )
+            self.assertEqual(intent.status_code, 200)
+            tok = intent.json()["confirmation_token"]
+
             res = self.client.post(
                 "/api/ai/setup/pull",
                 json={
                     "model_tag": "gemma3:1b",
                     "confirm_license": True,
+                    "confirmation_token": tok,
                     "run_benchmark": True,
-                    "input_source": "user_typed",
                 },
             )
             self.assertEqual(res.status_code, 200)

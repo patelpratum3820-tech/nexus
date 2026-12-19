@@ -1,6 +1,20 @@
 import crypto from 'crypto';
 
 export type CaptureMode = 'display' | 'window' | 'region';
+export type CaptureRetentionMode = 'single_turn' | 'session_until_cleared' | 'ttl_5m';
+
+export const DEFAULT_RETENTION_MODE: CaptureRetentionMode = 'single_turn';
+export const TTL_5M_MS = 5 * 60 * 1000;
+
+export function normalizeRetentionMode(
+  mode: unknown,
+  fallback: CaptureRetentionMode = DEFAULT_RETENTION_MODE
+): CaptureRetentionMode {
+  if (mode === 'single_turn' || mode === 'session_until_cleared' || mode === 'ttl_5m') {
+    return mode;
+  }
+  return fallback;
+}
 
 export interface PixelSize {
   width: number;
@@ -33,6 +47,8 @@ export interface CapturePolicyConfig {
   maxStagingBytes: number;
   /** Volatile staging TTL in milliseconds before automatic buffer cleanup; null disables TTL. */
   stagingTtlMs: number | null;
+  /** Age threshold in milliseconds after which an unused or held capture is marked stale. */
+  staleThresholdMs?: number;
 }
 
 export const DEFAULT_CAPTURE_POLICY: Readonly<CapturePolicyConfig> = Object.freeze({
@@ -41,6 +57,7 @@ export const DEFAULT_CAPTURE_POLICY: Readonly<CapturePolicyConfig> = Object.free
   previewMaxEdgePx: 560,
   maxStagingBytes: 24 * 1024 * 1024,
   stagingTtlMs: 5 * 60 * 1000,
+  staleThresholdMs: 3 * 60 * 1000,
 });
 
 export interface DisplayCaptureTarget {
@@ -60,6 +77,7 @@ export interface WindowCaptureTarget {
 
 export interface CapturePreviewPayload {
   captureId: string;
+  generationSeq: number;
   mode: CaptureMode;
   sourceLabel: string;
   width: number;
@@ -69,11 +87,16 @@ export interface CapturePreviewPayload {
   previewDataUrl: string;
   confirmed: boolean;
   createdAt: number;
+  capturedAt: number;
+  retentionMode: CaptureRetentionMode;
+  expiresAt: number | null;
+  staleAfterMs: number;
   storageNote: string;
 }
 
 export interface StagedCaptureRecord {
   captureId: string;
+  generationSeq: number;
   mode: CaptureMode;
   sourceLabel: string;
   buffer: Buffer;
@@ -82,7 +105,30 @@ export interface StagedCaptureRecord {
   scaleFactor: number;
   confirmed: boolean;
   createdAt: number;
+  lastUsedAt: number | null;
+  turnCount: number;
+  retentionMode: CaptureRetentionMode;
+  expiresAt: number | null;
 }
+
+export interface CaptureStaleInfo {
+  stale: boolean;
+  ageMs: number;
+  staleAfterMs: number;
+  retentionMode: CaptureRetentionMode;
+  capturedAt: number;
+  expiresAt: number | null;
+  warningText: string | null;
+}
+
+export type CaptureMetaSnapshot = Omit<StagedCaptureRecord, 'buffer'> & {
+  byteLength: number;
+  capturedAt: number;
+  ageMs: number;
+  stale: boolean;
+  staleAfterMs: number;
+  warningText: string | null;
+};
 
 export interface NativeImageLike {
   isEmpty?: () => boolean;
@@ -93,7 +139,7 @@ export interface NativeImageLike {
 }
 
 export const STORAGE_NOTE_RAM_ONLY =
-  'Stored temporarily in RAM only · Not saved to disk · Zero AI calls in Batch 4';
+  'Stored temporarily in RAM only · Not saved to disk · Ready for confirmed local vision ask';
 
 export function normalizeCapturePolicy(
   base: CapturePolicyConfig = DEFAULT_CAPTURE_POLICY,
@@ -120,6 +166,10 @@ export function normalizeCapturePolicy(
     merged.stagingTtlMs === null || merged.stagingTtlMs === undefined
       ? null
       : Math.max(5000, Math.round(Number(merged.stagingTtlMs) || 0));
+  const staleThresholdMs = Math.max(
+    5000,
+    Math.min(3600_000, Math.round(Number(merged.staleThresholdMs ?? base.staleThresholdMs ?? 180_000) || 180_000))
+  );
 
   return {
     maxCaptureEdgePx,
@@ -127,6 +177,7 @@ export function normalizeCapturePolicy(
     previewMaxEdgePx,
     maxStagingBytes,
     stagingTtlMs,
+    staleThresholdMs,
   };
 }
 
@@ -331,6 +382,7 @@ export function encodeWithinStagingPolicy(
 export class CaptureStagingStore {
   private current: StagedCaptureRecord | null = null;
   private ttlTimer: NodeJS.Timeout | null = null;
+  private nextGenerationSeq = 0;
   private policy: CapturePolicyConfig;
 
   constructor(policy?: Partial<CapturePolicyConfig>) {
@@ -365,6 +417,23 @@ export class CaptureStagingStore {
     }
   }
 
+  private armExpiryTimer(captureId: string, timeoutMs: number | null): number | null {
+    this.clearTimer();
+    if (timeoutMs === null || timeoutMs <= 0) {
+      return null;
+    }
+    const expiresAt = Date.now() + timeoutMs;
+    this.ttlTimer = setTimeout(() => {
+      if (this.current?.captureId === captureId) {
+        this.releaseCurrent();
+      }
+    }, timeoutMs);
+    if (typeof this.ttlTimer.unref === 'function') {
+      this.ttlTimer.unref();
+    }
+    return expiresAt;
+  }
+
   stage(input: {
     mode: CaptureMode;
     sourceLabel: string;
@@ -373,6 +442,7 @@ export class CaptureStagingStore {
     height: number;
     scaleFactor: number;
     previewDataUrl: string;
+    retentionMode?: CaptureRetentionMode;
   }): CapturePreviewPayload {
     if (!Buffer.isBuffer(input.buffer) || input.buffer.length === 0) {
       throw new Error('Cannot stage an empty screenshot buffer.');
@@ -384,9 +454,21 @@ export class CaptureStagingStore {
     this.releaseCurrent();
 
     const captureId = crypto.randomUUID();
+    const generationSeq = ++this.nextGenerationSeq;
     const createdAt = Date.now();
+    const retentionMode = normalizeRetentionMode(input.retentionMode, DEFAULT_RETENTION_MODE);
+    const initialTtlMs =
+      retentionMode === 'session_until_cleared'
+        ? null
+        : retentionMode === 'ttl_5m'
+          ? (this.policy.stagingTtlMs ?? TTL_5M_MS)
+          : this.policy.stagingTtlMs;
+    const expiresAt = this.armExpiryTimer(captureId, initialTtlMs);
+    const staleAfterMs = this.policy.staleThresholdMs ?? 180_000;
+
     this.current = {
       captureId,
+      generationSeq,
       mode: input.mode,
       sourceLabel: input.sourceLabel.slice(0, 140),
       buffer: input.buffer,
@@ -395,21 +477,15 @@ export class CaptureStagingStore {
       scaleFactor: input.scaleFactor,
       confirmed: false,
       createdAt,
+      lastUsedAt: null,
+      turnCount: 0,
+      retentionMode,
+      expiresAt,
     };
-
-    if (this.policy.stagingTtlMs !== null) {
-      this.ttlTimer = setTimeout(() => {
-        if (this.current?.captureId === captureId) {
-          this.releaseCurrent();
-        }
-      }, this.policy.stagingTtlMs);
-      if (typeof this.ttlTimer.unref === 'function') {
-        this.ttlTimer.unref();
-      }
-    }
 
     return {
       captureId,
+      generationSeq,
       mode: this.current.mode,
       sourceLabel: this.current.sourceLabel,
       width: this.current.width,
@@ -419,55 +495,225 @@ export class CaptureStagingStore {
       previewDataUrl: input.previewDataUrl,
       confirmed: false,
       createdAt,
+      capturedAt: createdAt,
+      retentionMode,
+      expiresAt,
+      staleAfterMs,
       storageNote: STORAGE_NOTE_RAM_ONLY,
     };
   }
 
-  confirm(captureId: string): { ok: true; captureId: string; confirmed: true } | { ok: false; error: string } {
-    if (!this.current || this.current.captureId !== captureId) {
-      return { ok: false, error: 'Staged capture expired or was already discarded.' };
+  private matchesIdentity(captureId: string, expectedGenerationSeq?: number): boolean {
+    if (!this.current || this.current.captureId !== captureId) return false;
+    if (expectedGenerationSeq !== undefined && this.current.generationSeq !== expectedGenerationSeq) {
+      return false;
     }
-    this.current.confirmed = true;
-    return { ok: true, captureId, confirmed: true };
+    return true;
   }
 
-  discard(captureId?: string): boolean {
+  confirm(
+    captureId: string,
+    retentionMode?: CaptureRetentionMode,
+    expectedGenerationSeq?: number
+  ):
+    | {
+        ok: true;
+        captureId: string;
+        generationSeq: number;
+        confirmed: true;
+        retentionMode: CaptureRetentionMode;
+        expiresAt: number | null;
+      }
+    | { ok: false; error: string } {
+    if (!this.matchesIdentity(captureId, expectedGenerationSeq)) {
+      return { ok: false, error: 'Staged capture expired, was superseded by a newer capture, or was discarded.' };
+    }
+    this.current!.confirmed = true;
+    if (retentionMode !== undefined) {
+      this.applyRetentionPolicyLocked(captureId, normalizeRetentionMode(retentionMode, this.current!.retentionMode));
+    }
+    return {
+      ok: true,
+      captureId,
+      generationSeq: this.current!.generationSeq,
+      confirmed: true,
+      retentionMode: this.current!.retentionMode,
+      expiresAt: this.current!.expiresAt,
+    };
+  }
+
+  private applyRetentionPolicyLocked(captureId: string, mode: CaptureRetentionMode): void {
+    if (!this.current || this.current.captureId !== captureId) return;
+    this.current.retentionMode = mode;
+    if (mode === 'session_until_cleared') {
+      this.clearTimer();
+      this.current.expiresAt = null;
+      return;
+    }
+    if (mode === 'ttl_5m') {
+      const ttlMs = this.policy.stagingTtlMs ?? TTL_5M_MS;
+      const remainingMs = Math.max(1000, this.current.createdAt + ttlMs - Date.now());
+      this.current.expiresAt = this.armExpiryTimer(captureId, remainingMs);
+      return;
+    }
+    // single_turn retains safety stagingTtlMs (if configured) until completed ask discards it
+    if (this.policy.stagingTtlMs !== null) {
+      const remainingMs = Math.max(1000, this.current.createdAt + this.policy.stagingTtlMs - Date.now());
+      this.current.expiresAt = this.armExpiryTimer(captureId, remainingMs);
+    } else {
+      this.clearTimer();
+      this.current.expiresAt = null;
+    }
+  }
+
+  setRetentionMode(
+    captureId: string,
+    retentionMode: CaptureRetentionMode,
+    expectedGenerationSeq?: number
+  ): { ok: true; meta: CaptureMetaSnapshot } | { ok: false; error: string } {
+    if (!this.matchesIdentity(captureId, expectedGenerationSeq)) {
+      return { ok: false, error: 'Capture expired, superseded, or is no longer staged in RAM.' };
+    }
+    const mode = normalizeRetentionMode(retentionMode, this.current!.retentionMode);
+    this.applyRetentionPolicyLocked(captureId, mode);
+    const meta = this.getMeta();
+    if (!meta) {
+      return { ok: false, error: 'Capture was released.' };
+    }
+    return { ok: true, meta };
+  }
+
+  /**
+   * Finalize byte lifecycle strictly upon confirmed completion (`status === 'completed'`).
+   * Rejects mismatched `captureId` or `expectedGenerationSeq` so stale async completions
+   * can never clear or mutate a newer retake capture.
+   */
+  completeSuccessfulAsk(
+    captureId: string,
+    expectedGenerationSeq?: number
+  ): {
+    retained: boolean;
+    staleMismatch?: boolean;
+    retentionMode: CaptureRetentionMode | null;
+    meta: CaptureMetaSnapshot | null;
+  } {
+    if (!this.matchesIdentity(captureId, expectedGenerationSeq)) {
+      return {
+        retained: Boolean(this.current),
+        staleMismatch: true,
+        retentionMode: this.current?.retentionMode ?? null,
+        meta: this.getMeta(),
+      };
+    }
+    const mode = this.current!.retentionMode;
+    if (mode === 'single_turn') {
+      this.releaseCurrent();
+      return { retained: false, staleMismatch: false, retentionMode: 'single_turn', meta: null };
+    }
+    this.current!.lastUsedAt = Date.now();
+    this.current!.turnCount += 1;
+    return {
+      retained: true,
+      staleMismatch: false,
+      retentionMode: mode,
+      meta: this.getMeta(),
+    };
+  }
+
+  getStaleInfo(nowMs: number = Date.now()): CaptureStaleInfo | null {
+    if (!this.current) return null;
+    const staleAfterMs = this.policy.staleThresholdMs ?? 180_000;
+    const ageMs = Math.max(0, nowMs - this.current.createdAt);
+    const stale = ageMs >= staleAfterMs;
+    let warningText: string | null = null;
+    if (stale) {
+      const mins = Math.max(1, Math.round(ageMs / 60_000));
+      warningText = `Captured ${mins}m ago — screen may have changed. Consider retaking.`;
+    }
+    return {
+      stale,
+      ageMs,
+      staleAfterMs,
+      retentionMode: this.current.retentionMode,
+      capturedAt: this.current.createdAt,
+      expiresAt: this.current.expiresAt,
+      warningText,
+    };
+  }
+
+  discard(captureId?: string, expectedGenerationSeq?: number): boolean {
     if (!this.current) return false;
-    if (captureId && this.current.captureId !== captureId) {
+    if (captureId && !this.matchesIdentity(captureId, expectedGenerationSeq)) {
+      return false;
+    }
+    if (!captureId && expectedGenerationSeq !== undefined && this.current.generationSeq !== expectedGenerationSeq) {
       return false;
     }
     this.releaseCurrent();
     return true;
   }
 
-  consumeConfirmed(captureId: string): {
+  peekConfirmed(
+    captureId: string,
+    expectedGenerationSeq?: number
+  ): {
     captureId: string;
+    generationSeq: number;
     mode: CaptureMode;
     sourceLabel: string;
     buffer: Buffer;
     width: number;
     height: number;
   } | null {
-    if (!this.current || this.current.captureId !== captureId || !this.current.confirmed) {
+    if (!this.matchesIdentity(captureId, expectedGenerationSeq) || !this.current!.confirmed) {
       return null;
     }
-    const copy = Buffer.from(this.current.buffer);
+    return {
+      captureId: this.current!.captureId,
+      generationSeq: this.current!.generationSeq,
+      mode: this.current!.mode,
+      sourceLabel: this.current!.sourceLabel,
+      buffer: Buffer.from(this.current!.buffer),
+      width: this.current!.width,
+      height: this.current!.height,
+    };
+  }
+
+  consumeConfirmed(
+    captureId: string,
+    expectedGenerationSeq?: number
+  ): {
+    captureId: string;
+    generationSeq: number;
+    mode: CaptureMode;
+    sourceLabel: string;
+    buffer: Buffer;
+    width: number;
+    height: number;
+  } | null {
+    if (!this.matchesIdentity(captureId, expectedGenerationSeq) || !this.current!.confirmed) {
+      return null;
+    }
+    const copy = Buffer.from(this.current!.buffer);
     const meta = {
-      captureId: this.current.captureId,
-      mode: this.current.mode,
-      sourceLabel: this.current.sourceLabel,
+      captureId: this.current!.captureId,
+      generationSeq: this.current!.generationSeq,
+      mode: this.current!.mode,
+      sourceLabel: this.current!.sourceLabel,
       buffer: copy,
-      width: this.current.width,
-      height: this.current.height,
+      width: this.current!.width,
+      height: this.current!.height,
     };
     this.releaseCurrent();
     return meta;
   }
 
-  getMeta(): Omit<StagedCaptureRecord, 'buffer'> & { byteLength: number } | null {
+  getMeta(nowMs: number = Date.now()): CaptureMetaSnapshot | null {
     if (!this.current) return null;
+    const staleInfo = this.getStaleInfo(nowMs);
     return {
       captureId: this.current.captureId,
+      generationSeq: this.current.generationSeq,
       mode: this.current.mode,
       sourceLabel: this.current.sourceLabel,
       width: this.current.width,
@@ -475,7 +721,16 @@ export class CaptureStagingStore {
       scaleFactor: this.current.scaleFactor,
       confirmed: this.current.confirmed,
       createdAt: this.current.createdAt,
+      capturedAt: this.current.createdAt,
+      lastUsedAt: this.current.lastUsedAt,
+      turnCount: this.current.turnCount,
+      retentionMode: this.current.retentionMode,
+      expiresAt: this.current.expiresAt,
       byteLength: this.current.buffer.length,
+      ageMs: staleInfo?.ageMs ?? 0,
+      stale: staleInfo?.stale ?? false,
+      staleAfterMs: staleInfo?.staleAfterMs ?? (this.policy.staleThresholdMs ?? 180_000),
+      warningText: staleInfo?.warningText ?? null,
     };
   }
 

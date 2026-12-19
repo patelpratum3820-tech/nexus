@@ -27,15 +27,31 @@
   const previewImg = document.getElementById('previewImg');
   const previewMeta = document.getElementById('previewMeta');
   const previewStorageNote = document.getElementById('previewStorageNote');
+  const previewStaleBanner = document.getElementById('previewStaleBanner');
+  const visionRetentionSelect = document.getElementById('visionRetentionSelect');
   const confirmCaptureBtn = document.getElementById('confirmCaptureBtn');
   const retakeCaptureBtn = document.getElementById('retakeCaptureBtn');
   const discardCaptureBtn = document.getElementById('discardCaptureBtn');
+  const visionAskBox = document.getElementById('visionAskBox');
+  const visionModelSelect = document.getElementById('visionModelSelect');
+  const visionPromptInput = document.getElementById('visionPromptInput');
+  const askVisionBtn = document.getElementById('askVisionBtn');
+  const visionPendingActions = document.getElementById('visionPendingActions');
+  const visionCheckStatusBtn = document.getElementById('visionCheckStatusBtn');
+  const visionCancelBtn = document.getElementById('visionCancelBtn');
+  const visionAnswerCard = document.getElementById('visionAnswerCard');
+  const visionAnswerMeta = document.getElementById('visionAnswerMeta');
+  const visionAnswerText = document.getElementById('visionAnswerText');
+  const visionSendToChatBtn = document.getElementById('visionSendToChatBtn');
+  const visionFollowupBtn = document.getElementById('visionFollowupBtn');
+  const visionClearContextBtn = document.getElementById('visionClearContextBtn');
+  const visionDoneBtn = document.getElementById('visionDoneBtn');
 
   const COLLAPSED_SIZE = { width: 84, height: 84 };
   const VIEW_SIZES = {
     menu: { width: 236, height: 224 },
     picker: { width: 284, height: 326 },
-    preview: { width: 304, height: 356 },
+    preview: { width: 324, height: 472 },
   };
   const DRAG_THRESHOLD_PX = 6;
   const CLICK_DISAMBIGUATION_MS = 220;
@@ -43,6 +59,11 @@
   let expanded = false;
   let activeView = 'menu';
   let currentCapture = null;
+  let visionTurnHistory = [];
+  let lastVisionPromptText = '';
+  let activeVisionRequestId = null;
+  let lastVisionPromptHash = null;
+  let isAskingVision = false;
   let isCapturing = false;
   let clickTimer = null;
   let blinkTimer = null;
@@ -175,7 +196,44 @@
     setView(targetView);
   }
 
-  function renderCapturePreview(capture) {
+  function updateStaleBannerFromMeta(meta) {
+    if (!previewStaleBanner) return;
+    if (meta?.stale && meta?.warningText) {
+      previewStaleBanner.textContent = String(meta.warningText);
+      previewStaleBanner.classList.add('visible');
+    } else {
+      previewStaleBanner.textContent = '';
+      previewStaleBanner.classList.remove('visible');
+    }
+  }
+
+  async function refreshCaptureMeta() {
+    if (!currentCapture?.captureId || !api?.companion?.captureGetMeta) return;
+    try {
+      const res = await api.companion.captureGetMeta();
+      const meta = res?.meta;
+      if (!meta || meta.captureId !== currentCapture.captureId) {
+        updateStaleBannerFromMeta(null);
+        return;
+      }
+      currentCapture = {
+        ...currentCapture,
+        retentionMode: meta.retentionMode || currentCapture.retentionMode,
+        expiresAt: meta.expiresAt ?? currentCapture.expiresAt,
+      };
+      if (visionRetentionSelect && meta.retentionMode) {
+        visionRetentionSelect.value = meta.retentionMode;
+      }
+      updateStaleBannerFromMeta(meta);
+    } catch {
+      // Ignore metadata refresh failure
+    }
+  }
+
+  function renderCapturePreview(capture, { preserveAnswer = false } = {}) {
+    if (!currentCapture || currentCapture.captureId !== capture.captureId || currentCapture.generationSeq !== capture.generationSeq) {
+      visionTurnHistory = [];
+    }
     currentCapture = capture;
     if (previewImg) {
       previewImg.src = capture.previewDataUrl;
@@ -186,22 +244,200 @@
         (capture.scaleFactor || 1) * 100
       )}%) · ${kb} KB`;
     }
+    const rMode = capture.retentionMode || visionRetentionSelect?.value || 'single_turn';
+    if (visionRetentionSelect) {
+      visionRetentionSelect.value = rMode;
+    }
     if (previewStorageNote) {
-      previewStorageNote.textContent = capture.confirmed
-        ? 'Confirmed in local RAM · Batch 5 will attach local vision analysis.'
-        : capture.storageNote || 'Stored in RAM only · Not saved to disk · Camera & AI OFF.';
+      if (capture.confirmed) {
+        previewStorageNote.textContent =
+          rMode === 'single_turn'
+            ? 'Confirmed in local RAM · Cleared automatically after 1 answer.'
+            : rMode === 'session_until_cleared'
+              ? 'Confirmed in local RAM · Held for follow-ups until you clear it.'
+              : 'Confirmed in local RAM · Held for follow-ups (5-minute auto-clear).';
+      } else {
+        previewStorageNote.textContent =
+          capture.storageNote || 'Stored in RAM only · Not saved to disk · Explicit Ask required.';
+      }
     }
     if (confirmCaptureBtn) {
       confirmCaptureBtn.textContent = capture.confirmed ? 'Confirmed' : 'Confirm';
       confirmCaptureBtn.classList.toggle('confirmed', Boolean(capture.confirmed));
       confirmCaptureBtn.disabled = Boolean(capture.confirmed);
     }
+    if (visionAskBox) {
+      visionAskBox.classList.toggle('visible', Boolean(capture.confirmed));
+    }
+    if (visionAnswerCard && !preserveAnswer) {
+      visionAnswerCard.classList.remove('visible');
+    }
+    if (visionClearContextBtn) {
+      visionClearContextBtn.style.display = capture.confirmed && rMode !== 'single_turn' ? 'block' : 'none';
+    }
+    if (capture.confirmed) {
+      void refreshVisionModelOptions();
+    }
+    void refreshCaptureMeta();
     setExpanded(true, 'preview');
+  }
+
+  async function refreshVisionModelOptions() {
+    if (!visionModelSelect || !api?.companion?.visionListModels) return;
+    try {
+      const res = await api.companion.visionListModels();
+      const prev = visionModelSelect.value;
+      visionModelSelect.innerHTML = '<option value="">Auto-select compatible vision model</option>';
+      for (const m of res?.models || []) {
+        const opt = document.createElement('option');
+        opt.value = m.name;
+        const lang = m.language_support && m.language_support !== 'Multilingual' ? ` · ${m.language_support}` : '';
+        opt.textContent = `${m.display_name || m.name} (${m.size_gb ?? '?'} GB${lang})`;
+        visionModelSelect.appendChild(opt);
+      }
+      if (prev) visionModelSelect.value = prev;
+    } catch {
+      // Keep default auto-select option
+    }
+  }
+
+  function applyCompletedVisionResponse(res, promptForHistory) {
+    if (res?.captureId && currentCapture && res.captureId !== currentCapture.captureId) {
+      return;
+    }
+    if (typeof res?.captureGenerationSeq === 'number' && currentCapture && typeof currentCapture.generationSeq === 'number' && res.captureGenerationSeq !== currentCapture.generationSeq) {
+      return;
+    }
+    if (visionAnswerMeta) {
+      const modelLabel = res.display_name || res.model || 'Local Vision Model';
+      visionAnswerMeta.textContent = `${modelLabel} · ${res.normalized_dimensions || ''}`.trim();
+    }
+    if (visionAnswerText && String(res?.reply || '').trim()) {
+      visionAnswerText.textContent = String(res.reply);
+    }
+    visionAnswerCard?.classList.add('visible');
+    if (visionPendingActions) visionPendingActions.style.display = 'none';
+
+    const usedPrompt = (promptForHistory || lastVisionPromptText || '').trim();
+    if (usedPrompt && String(res?.reply || '').trim()) {
+      visionTurnHistory = [
+        ...visionTurnHistory.slice(-10),
+        { role: 'user', content: usedPrompt },
+        { role: 'assistant', content: String(res.reply).trim() },
+      ];
+    }
+
+    activeVisionRequestId = null;
+    lastVisionPromptHash = null;
+
+    if (res?.captureRetained && currentCapture) {
+      currentCapture = {
+        ...currentCapture,
+        retentionMode: res.retentionMode || currentCapture.retentionMode,
+        expiresAt: res.captureMeta?.expiresAt ?? currentCapture.expiresAt,
+      };
+      if (visionPromptInput) visionPromptInput.value = '';
+      renderCapturePreview(currentCapture, { preserveAnswer: true });
+      showNotice('Answer ready · Capture retained in RAM for follow-up questions.', 'ok');
+    } else {
+      if (visionAskBox) visionAskBox.classList.remove('visible');
+      if (visionClearContextBtn) visionClearContextBtn.style.display = 'none';
+      currentCapture = null;
+      visionTurnHistory = [];
+      clearPreviewImageElement();
+      updateStaleBannerFromMeta(null);
+      showNotice('Local vision answer complete; capture cleared from RAM.', 'ok');
+    }
+  }
+
+  async function submitVisionAsk() {
+    if (isAskingVision || !currentCapture?.confirmed) return;
+    const streamFn = api?.companion?.visionStream;
+    const fallbackFn = api?.companion?.visionAsk;
+    if (!streamFn && !fallbackFn) return;
+
+    const prompt = (visionPromptInput?.value || '').trim();
+    if (!prompt) {
+      showNotice('Enter a question about the confirmed screen capture.');
+      return;
+    }
+    const targetCaptureId = currentCapture.captureId;
+    const targetGenSeq = currentCapture.generationSeq;
+    await refreshCaptureMeta();
+    const modelName = visionModelSelect?.value || '';
+    const retentionMode = visionRetentionSelect?.value || currentCapture?.retentionMode || 'single_turn';
+    const attemptKey = `${targetCaptureId}|${targetGenSeq ?? ''}|${modelName}|${prompt}`;
+    // Reuse same requestId ONLY for retryable failures of the exact same prompt/model/capture
+    if (!activeVisionRequestId || lastVisionPromptHash !== attemptKey) {
+      activeVisionRequestId =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `vis-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+      lastVisionPromptHash = attemptKey;
+    }
+    lastVisionPromptText = prompt;
+
+    isAskingVision = true;
+    showNotice('');
+    if (askVisionBtn) askVisionBtn.disabled = true;
+    if (visionPendingActions) visionPendingActions.style.display = 'flex';
+    if (visionAnswerText) visionAnswerText.textContent = '';
+    if (visionAnswerMeta) visionAnswerMeta.textContent = 'Streaming local vision analysis…';
+    orbBtn?.classList.add('thinking');
+    miniOrbBtn?.classList.add('thinking');
+    if (statusSub) statusSub.textContent = 'Streaming local vision…';
+
+    try {
+      const payload = {
+        captureId: targetCaptureId,
+        prompt,
+        requestId: activeVisionRequestId,
+        modelName: modelName || undefined,
+        retentionMode,
+        history: visionTurnHistory,
+      };
+      const res = streamFn ? await streamFn(payload) : await fallbackFn(payload);
+      if (!currentCapture || currentCapture.captureId !== targetCaptureId || (typeof targetGenSeq === 'number' && currentCapture.generationSeq !== targetGenSeq)) {
+        return;
+      }
+      if (res?.ok && String(res?.reply || '').trim()) {
+        applyCompletedVisionResponse(res, prompt);
+        return;
+      }
+
+      if (res?.uncertain) {
+        showNotice(
+          res.error || 'Upstream state uncertain. Click Check Status before retrying.',
+          'error'
+        );
+      } else {
+        showNotice(res?.error || 'Vision query failed; your confirmed capture was kept for retry.', 'error');
+        if (!res?.retryable) {
+          activeVisionRequestId = null;
+          lastVisionPromptHash = null;
+        }
+      }
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : 'Vision request error.');
+    } finally {
+      isAskingVision = false;
+      if (askVisionBtn) askVisionBtn.disabled = false;
+      orbBtn?.classList.remove('thinking');
+      miniOrbBtn?.classList.remove('thinking');
+      if (statusSub && !isCapturing) statusSub.textContent = 'Dark Glass Companion';
+    }
   }
 
   async function discardCurrentCapture() {
     const id = currentCapture?.captureId;
     currentCapture = null;
+    visionTurnHistory = [];
+    lastVisionPromptText = '';
+    activeVisionRequestId = null;
+    lastVisionPromptHash = null;
+    if (visionAskBox) visionAskBox.classList.remove('visible');
+    if (visionAnswerCard) visionAnswerCard.classList.remove('visible');
+    if (visionPendingActions) visionPendingActions.style.display = 'none';
     clearPreviewImageElement();
     if (api?.companion?.captureDiscard) {
       try {
@@ -495,17 +731,143 @@
     if (!currentCapture?.captureId || !api?.companion?.captureConfirm) return;
     showNotice('');
     try {
-      const res = await api.companion.captureConfirm(currentCapture.captureId);
+      const selectedRetention = visionRetentionSelect?.value || currentCapture.retentionMode || 'single_turn';
+      const res = await api.companion.captureConfirm(currentCapture.captureId, selectedRetention);
       if (!res?.ok) {
         showNotice(res?.error || 'Could not confirm capture.');
         return;
       }
-      currentCapture = { ...currentCapture, confirmed: true };
+      currentCapture = {
+        ...currentCapture,
+        confirmed: true,
+        retentionMode: res.retentionMode || selectedRetention,
+        expiresAt: res.expiresAt ?? currentCapture.expiresAt,
+      };
       renderCapturePreview(currentCapture);
-      showNotice('Screenshot confirmed in local RAM. Ready for future Batch 5 analysis.', 'ok');
+      showNotice('Screenshot confirmed in RAM. Ask your question below.', 'ok');
     } catch (err) {
       showNotice(err instanceof Error ? err.message : 'Confirmation failed.');
     }
+  });
+
+  visionRetentionSelect?.addEventListener('change', async () => {
+    if (!currentCapture?.captureId || !api?.companion?.captureSetRetention) return;
+    const mode = visionRetentionSelect.value;
+    try {
+      const res = await api.companion.captureSetRetention(currentCapture.captureId, mode);
+      if (res?.ok && res.meta) {
+        currentCapture = {
+          ...currentCapture,
+          retentionMode: res.meta.retentionMode,
+          expiresAt: res.meta.expiresAt ?? null,
+        };
+        renderCapturePreview(currentCapture, {
+          preserveAnswer: visionAnswerCard?.classList.contains('visible'),
+        });
+      }
+    } catch {
+      // Ignore transient change error
+    }
+  });
+
+  askVisionBtn?.addEventListener('click', () => {
+    void submitVisionAsk();
+  });
+
+  visionPromptInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      void submitVisionAsk();
+    }
+  });
+
+  visionCheckStatusBtn?.addEventListener('click', async () => {
+    if (!activeVisionRequestId || !api?.companion?.visionStatus) return;
+    try {
+      const st = await api.companion.visionStatus(
+        activeVisionRequestId,
+        currentCapture?.captureId,
+        currentCapture?.generationSeq
+      );
+      if (st?.status === 'completed' && String(st?.result?.reply || '').trim()) {
+        applyCompletedVisionResponse({
+          ...st.result,
+          captureGenerationSeq: currentCapture?.generationSeq,
+          captureRetained: st.captureRetained,
+          retentionMode: st.retentionMode,
+          captureMeta: st.captureMeta,
+        });
+        showNotice('Recovered completed local vision response.', 'ok');
+        return;
+      }
+      if (st?.status === 'in_flight' && String(st?.partial_reply || '').trim()) {
+        if (visionAnswerText) visionAnswerText.textContent = String(st.partial_reply);
+        visionAnswerCard?.classList.add('visible');
+      }
+      showNotice(`Status: ${st?.status || 'unknown'}${st?.error ? ` — ${st.error}` : ''}`);
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : 'Status check failed.');
+    }
+  });
+
+  visionCancelBtn?.addEventListener('click', async () => {
+    if (!activeVisionRequestId || !api?.companion?.visionCancel) return;
+    try {
+      const res = await api.companion.visionCancel(activeVisionRequestId);
+      showNotice(
+        res?.cancelled_confirmed
+          ? 'Vision request cancelled safely.'
+          : res?.message || 'Cancellation requested; awaiting upstream status.',
+        res?.cancelled_confirmed ? 'ok' : 'error'
+      );
+      if (res?.cancelled_confirmed) {
+        activeVisionRequestId = null;
+        lastVisionPromptHash = null;
+        if (visionPendingActions) visionPendingActions.style.display = 'none';
+      }
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : 'Cancel request failed.');
+    }
+  });
+
+  visionSendToChatBtn?.addEventListener('click', async () => {
+    if (!api?.companion?.sendContextToChat) return;
+    try {
+      const res = await api.companion.sendContextToChat({
+        captureId: currentCapture?.captureId,
+        promptSummary: lastVisionPromptText || '',
+        answerSummary: visionAnswerText?.textContent || '',
+      });
+      if (!res?.ok) {
+        showNotice(res?.error || 'Could not hand off context to NEXUS Chat.');
+        return;
+      }
+      if (res.context?.retentionMode && currentCapture) {
+        currentCapture = { ...currentCapture, retentionMode: res.context.retentionMode, expiresAt: res.context.expiresAt ?? null };
+      }
+      showNotice('Sent context to NEXUS Chat.', 'ok');
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : 'Context handoff failed.');
+    }
+  });
+
+  visionFollowupBtn?.addEventListener('click', async () => {
+    visionAnswerCard?.classList.remove('visible');
+    await discardCurrentCapture();
+    await openCapturePicker();
+  });
+
+  visionClearContextBtn?.addEventListener('click', async () => {
+    await discardCurrentCapture();
+    updateStaleBannerFromMeta(null);
+    showNotice('Visual context cleared from RAM.', 'ok');
+    setView('menu');
+  });
+
+  visionDoneBtn?.addEventListener('click', () => {
+    visionAnswerCard?.classList.remove('visible');
+    showNotice('');
+    setView('menu');
   });
 
   retakeCaptureBtn?.addEventListener('click', async () => {
@@ -572,6 +934,35 @@
       })
       .catch(() => {});
   }
+
+  api?.companion?.onVisionStreamEvent?.((evt) => {
+    if (!evt || typeof evt !== 'object') return;
+    if (!activeVisionRequestId || evt.requestId !== activeVisionRequestId) return;
+    if (evt.captureId && currentCapture && evt.captureId !== currentCapture.captureId) return;
+    if (typeof evt.captureGenerationSeq === 'number' && currentCapture && typeof currentCapture.generationSeq === 'number' && evt.captureGenerationSeq !== currentCapture.generationSeq) {
+      return;
+    }
+    if (evt.event === 'start') {
+      if (visionAnswerMeta) {
+        visionAnswerMeta.textContent = `${evt.display_name || evt.model || 'Local Vision Model'} · Streaming…`;
+      }
+      visionAnswerCard?.classList.add('visible');
+      return;
+    }
+    if (evt.event === 'token' && typeof evt.token === 'string' && evt.token) {
+      visionAnswerCard?.classList.add('visible');
+      if (visionAnswerText) {
+        visionAnswerText.textContent += evt.token;
+        visionAnswerText.scrollTop = visionAnswerText.scrollHeight;
+      }
+      return;
+    }
+    if (evt.event === 'done' && visionAnswerMeta) {
+      visionAnswerMeta.textContent = `${evt.display_name || evt.model || 'Local Vision Model'} · ${
+        evt.normalized_dimensions || ''
+      }`.trim();
+    }
+  });
 
   api?.companion?.onStateChange?.((state) => {
     if (!state || typeof state !== 'object') return;

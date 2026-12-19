@@ -37,6 +37,7 @@ import {
 import { getPhase1VisionCapabilities } from './visionContract';
 import {
   CapturePreviewPayload,
+  CaptureRetentionMode,
   CaptureStagingStore,
   computeCaptureThumbnailHint,
   computePhysicalCropRect,
@@ -44,6 +45,7 @@ import {
   encodeWithinStagingPolicy,
   NormalizedRegionRect,
   normalizeRegionRect,
+  normalizeRetentionMode,
   WindowCaptureTarget,
 } from './captureManager';
 
@@ -1431,11 +1433,40 @@ ipcMain.handle('companion:capture-confirm', (event, rawReq: unknown) => {
   if (!rawReq || typeof rawReq !== 'object') {
     return { ok: false, error: 'Invalid confirm payload.' };
   }
-  const captureId = (rawReq as { captureId?: unknown }).captureId;
+  const reqObj = rawReq as { captureId?: unknown; retentionMode?: unknown };
+  const captureId = reqObj.captureId;
   if (typeof captureId !== 'string' || !captureId.trim()) {
     return { ok: false, error: 'captureId is required.' };
   }
-  return captureStaging.confirm(captureId.trim());
+  const retentionMode =
+    reqObj.retentionMode !== undefined ? normalizeRetentionMode(reqObj.retentionMode) : undefined;
+  return captureStaging.confirm(captureId.trim(), retentionMode);
+});
+
+ipcMain.handle('companion:capture-set-retention', (event, rawReq: unknown) => {
+  if (!isTrustedRendererFrame(event)) {
+    throw new Error('Unauthorized IPC companion:capture-set-retention request');
+  }
+  if (!rawReq || typeof rawReq !== 'object') {
+    return { ok: false, error: 'Invalid retention payload.' };
+  }
+  const reqObj = rawReq as { captureId?: unknown; retentionMode?: unknown };
+  const captureId = typeof reqObj.captureId === 'string' ? reqObj.captureId.trim() : '';
+  if (!captureId) {
+    return { ok: false, error: 'captureId is required.' };
+  }
+  const mode: CaptureRetentionMode = normalizeRetentionMode(reqObj.retentionMode);
+  return captureStaging.setRetentionMode(captureId, mode);
+});
+
+ipcMain.handle('companion:capture-get-meta', (event) => {
+  if (!isTrustedRendererFrame(event)) {
+    throw new Error('Unauthorized IPC companion:capture-get-meta request');
+  }
+  return {
+    ok: true,
+    meta: captureStaging.getMeta(),
+  };
 });
 
 ipcMain.handle('companion:capture-discard', (event, rawReq: unknown) => {
@@ -1447,6 +1478,476 @@ ipcMain.handle('companion:capture-discard', (event, rawReq: unknown) => {
       ? String((rawReq as { captureId: string }).captureId).trim()
       : undefined;
   return { ok: captureStaging.discard(captureId) };
+});
+
+ipcMain.handle('companion:vision-models', async (event) => {
+  if (!isTrustedRendererFrame(event)) {
+    throw new Error('Unauthorized IPC companion:vision-models request');
+  }
+  try {
+    const res = await fetch(`${processMgr.getBackendBaseUrl()}/api/ai/catalog`, {
+      method: 'GET',
+      headers: { 'X-NEXUS-Token': SESSION_TOKEN },
+      signal: AbortSignal.timeout(5000),
+    });
+    const data: any = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { ok: false, models: [], error: data?.detail || `HTTP ${res.status}` };
+    }
+    const visionModels = Array.isArray(data?.models)
+      ? data.models.filter((m: any) => m?.is_installed && m?.supports_vision)
+      : [];
+    return {
+      ok: true,
+      ollamaAvailable: Boolean(data?.ollama_available),
+      models: visionModels,
+    };
+  } catch (err: any) {
+    return { ok: false, models: [], error: err?.message || 'Backend unavailable' };
+  }
+});
+
+function buildVisionMultipartForm(
+  staged: { buffer: Buffer; mode: string },
+  params: {
+    prompt: string;
+    requestId: string;
+    modelName?: string;
+    isExplicitConfirmation?: boolean;
+    history?: unknown;
+  }
+): FormData {
+  const form = new FormData();
+  form.append('image', new Blob([new Uint8Array(staged.buffer)], { type: 'image/png' }), 'capture.png');
+  form.append('prompt', params.prompt);
+  form.append('request_id', params.requestId);
+  form.append('capture_mode', staged.mode);
+  if (params.modelName) {
+    form.append('model_name', params.modelName);
+  }
+  if (params.isExplicitConfirmation) {
+    form.append('is_explicit_confirmation', 'true');
+  }
+  if (Array.isArray(params.history) && params.history.length > 0) {
+    form.append('history', JSON.stringify(params.history.slice(-12)));
+  }
+  return form;
+}
+
+ipcMain.handle('companion:vision-ask', async (event, rawReq: unknown) => {
+  if (!isTrustedRendererFrame(event)) {
+    throw new Error('Unauthorized IPC companion:vision-ask request');
+  }
+  if (!rawReq || typeof rawReq !== 'object') {
+    return { ok: false, retryable: false, error: 'Invalid vision request payload.' };
+  }
+  const req = rawReq as {
+    captureId?: unknown;
+    prompt?: unknown;
+    requestId?: unknown;
+    modelName?: unknown;
+    isExplicitConfirmation?: unknown;
+    retentionMode?: unknown;
+    history?: unknown;
+  };
+  const captureId = typeof req.captureId === 'string' ? req.captureId.trim() : '';
+  const prompt = typeof req.prompt === 'string' ? req.prompt.trim() : '';
+  const requestId = typeof req.requestId === 'string' ? req.requestId.trim() : '';
+  const modelName = typeof req.modelName === 'string' ? req.modelName.trim() : '';
+  const isExplicitConfirmation = Boolean(req.isExplicitConfirmation);
+
+  if (!captureId || !prompt || !requestId) {
+    return {
+      ok: false,
+      retryable: true,
+      error: 'captureId, prompt, and requestId are required.',
+    };
+  }
+
+  if (req.retentionMode !== undefined) {
+    captureStaging.setRetentionMode(captureId, normalizeRetentionMode(req.retentionMode));
+  }
+
+  // Peek without discarding so retryable failures preserve the user's confirmed capture
+  const staged = captureStaging.peekConfirmed(captureId);
+  if (!staged) {
+    return {
+      ok: false,
+      retryable: false,
+      error: 'Screenshot must be confirmed first or its RAM staging expired.',
+    };
+  }
+  const capturedGenSeq = staged.generationSeq;
+
+  try {
+    const form = buildVisionMultipartForm(staged, {
+      prompt,
+      requestId,
+      modelName,
+      isExplicitConfirmation,
+      history: req.history,
+    });
+
+    const res = await fetch(`${processMgr.getBackendBaseUrl()}/api/ai/vision/ask`, {
+      method: 'POST',
+      headers: { 'X-NEXUS-Token': SESSION_TOKEN },
+      body: form,
+      signal: AbortSignal.timeout(135_000),
+    });
+    const data: any = await res.json().catch(() => ({}));
+    if (res.ok && data?.status === 'completed') {
+      const comp = captureStaging.completeSuccessfulAsk(captureId, capturedGenSeq);
+      return {
+        ok: true,
+        ...data,
+        captureGenerationSeq: capturedGenSeq,
+        captureRetained: comp.retained,
+        retentionMode: comp.retentionMode,
+        captureMeta: comp.meta,
+      };
+    }
+
+    const errText = String(data?.detail || data?.error || `HTTP ${res.status}`);
+    const isUncertain =
+      res.status === 504 ||
+      (res.status === 409 && errText.toLowerCase().includes('uncertain'));
+    return {
+      ok: false,
+      status: res.status,
+      uncertain: isUncertain,
+      retryable: !isUncertain && res.status !== 409,
+      confirmationRequired: res.status === 403,
+      error: errText,
+    };
+  } catch (err: any) {
+    const msg = String(err?.message || 'Vision inference failed.');
+    const timedOut =
+      err?.name === 'TimeoutError' ||
+      err?.name === 'AbortError' ||
+      msg.toLowerCase().includes('timeout');
+    return {
+      ok: false,
+      status: timedOut ? 504 : 503,
+      uncertain: timedOut,
+      retryable: !timedOut,
+      error: timedOut
+        ? 'Vision request timed out; upstream may still be generating. Check status before retrying.'
+        : msg,
+    };
+  } finally {
+    staged.buffer.fill(0);
+  }
+});
+
+ipcMain.handle('companion:vision-stream', async (event, rawReq: unknown) => {
+  if (!isTrustedRendererFrame(event)) {
+    throw new Error('Unauthorized IPC companion:vision-stream request');
+  }
+  if (!rawReq || typeof rawReq !== 'object') {
+    return { ok: false, retryable: false, error: 'Invalid vision stream request payload.' };
+  }
+  const req = rawReq as {
+    captureId?: unknown;
+    prompt?: unknown;
+    requestId?: unknown;
+    modelName?: unknown;
+    isExplicitConfirmation?: unknown;
+    retentionMode?: unknown;
+    history?: unknown;
+  };
+  const captureId = typeof req.captureId === 'string' ? req.captureId.trim() : '';
+  const prompt = typeof req.prompt === 'string' ? req.prompt.trim() : '';
+  const requestId = typeof req.requestId === 'string' ? req.requestId.trim() : '';
+  const modelName = typeof req.modelName === 'string' ? req.modelName.trim() : '';
+  const isExplicitConfirmation = Boolean(req.isExplicitConfirmation);
+
+  if (!captureId || !prompt || !requestId) {
+    return {
+      ok: false,
+      retryable: true,
+      error: 'captureId, prompt, and requestId are required.',
+    };
+  }
+
+  if (req.retentionMode !== undefined) {
+    captureStaging.setRetentionMode(captureId, normalizeRetentionMode(req.retentionMode));
+  }
+
+  const staged = captureStaging.peekConfirmed(captureId);
+  if (!staged) {
+    return {
+      ok: false,
+      retryable: false,
+      error: 'Screenshot must be confirmed first or its RAM staging expired.',
+    };
+  }
+  const capturedGenSeq = staged.generationSeq;
+
+  const emitToSender = (payload: Record<string, unknown>): void => {
+    try {
+      if (!event.sender.isDestroyed()) {
+        event.sender.send('companion:vision-stream-event', payload);
+      }
+    } catch {
+      // Renderer closing or detached: never cancel backend-owned Ollama work
+    }
+  };
+
+  try {
+    const form = buildVisionMultipartForm(staged, {
+      prompt,
+      requestId,
+      modelName,
+      isExplicitConfirmation,
+      history: req.history,
+    });
+
+    const res = await fetch(`${processMgr.getBackendBaseUrl()}/api/ai/vision/stream`, {
+      method: 'POST',
+      headers: { 'X-NEXUS-Token': SESSION_TOKEN },
+      body: form,
+      signal: AbortSignal.timeout(135_000),
+    });
+
+    if (!res.ok || !res.body) {
+      const data: any = await res.json().catch(() => ({}));
+      const errText = String(data?.detail || data?.error || `HTTP ${res.status}`);
+      const isUncertain =
+        res.status === 504 ||
+        (res.status === 409 && errText.toLowerCase().includes('uncertain'));
+      return {
+        ok: false,
+        status: res.status,
+        uncertain: isUncertain,
+        retryable: !isUncertain && res.status !== 409,
+        confirmationRequired: res.status === 403,
+        error: errText,
+      };
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let sseBuffer = '';
+    let finalResult: any = null;
+    let streamErr: any = null;
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      sseBuffer += decoder.decode(value, { stream: true });
+      const lines = sseBuffer.split(/\r?\n/);
+      sseBuffer = lines.pop() || '';
+      for (const line of lines) {
+        if (!line.startsWith('data: ')) continue;
+        const rawJson = line.slice(6).trim();
+        if (!rawJson) continue;
+        let evt: any;
+        try {
+          evt = JSON.parse(rawJson);
+        } catch {
+          continue;
+        }
+        if (evt?.event === 'start' || evt?.event === 'token') {
+          emitToSender({
+            requestId,
+            captureId,
+            captureGenerationSeq: capturedGenSeq,
+            event: evt.event,
+            token: evt.token || '',
+            model: evt.model,
+            display_name: evt.display_name,
+          });
+        } else if (evt?.event === 'done' && evt?.result) {
+          finalResult = evt.result;
+          emitToSender({
+            requestId,
+            captureId,
+            captureGenerationSeq: capturedGenSeq,
+            event: 'done',
+            model: finalResult.model,
+            display_name: finalResult.display_name,
+            normalized_dimensions: finalResult.normalized_dimensions,
+          });
+        } else if (evt?.event === 'error') {
+          streamErr = evt;
+          emitToSender({
+            requestId,
+            captureId,
+            captureGenerationSeq: capturedGenSeq,
+            event: 'error',
+            error: evt.error || 'Vision stream error.',
+            uncertain: Boolean(evt.uncertain),
+            retryable: Boolean(evt.retryable),
+          });
+        }
+      }
+    }
+
+    if (streamErr) {
+      const code = Number(streamErr.status_code || 500);
+      return {
+        ok: false,
+        status: code,
+        uncertain: Boolean(streamErr.uncertain),
+        retryable: Boolean(streamErr.retryable),
+        confirmationRequired: code === 403,
+        error: String(streamErr.error || 'Vision stream failed.'),
+      };
+    }
+
+    if (finalResult && finalResult.status === 'completed') {
+      const comp = captureStaging.completeSuccessfulAsk(captureId, capturedGenSeq);
+      return {
+        ok: true,
+        ...finalResult,
+        captureGenerationSeq: capturedGenSeq,
+        captureRetained: comp.retained,
+        retentionMode: comp.retentionMode,
+        captureMeta: comp.meta,
+      };
+    }
+
+    // Stream closed cleanly from network before `done` event arrived -> treat as uncertain and preserve capture!
+    return {
+      ok: false,
+      status: 504,
+      uncertain: true,
+      retryable: false,
+      error: 'Vision stream disconnected before completion confirmation; check request status.',
+    };
+  } catch (err: any) {
+    const msg = String(err?.message || 'Vision stream failed.');
+    const timedOut =
+      err?.name === 'TimeoutError' ||
+      err?.name === 'AbortError' ||
+      msg.toLowerCase().includes('timeout');
+    return {
+      ok: false,
+      status: timedOut ? 504 : 503,
+      uncertain: timedOut,
+      retryable: !timedOut,
+      error: timedOut
+        ? 'Vision stream timed out; upstream may still be generating. Check status before retrying.'
+        : msg,
+    };
+  } finally {
+    staged.buffer.fill(0);
+  }
+});
+
+ipcMain.handle('companion:vision-request-status', async (event, rawReq: unknown) => {
+  if (!isTrustedRendererFrame(event)) {
+    throw new Error('Unauthorized IPC companion:vision-request-status request');
+  }
+  const reqObj = (rawReq && typeof rawReq === 'object' ? rawReq : {}) as {
+    requestId?: unknown;
+    captureId?: unknown;
+    captureGenerationSeq?: unknown;
+  };
+  const requestId = typeof reqObj.requestId === 'string' ? reqObj.requestId.trim() : '';
+  const expectedGenSeq =
+    typeof reqObj.captureGenerationSeq === 'number' && Number.isFinite(reqObj.captureGenerationSeq)
+      ? reqObj.captureGenerationSeq
+      : undefined;
+  if (!requestId) {
+    return { status: 'unknown', error: 'requestId is required.' };
+  }
+  try {
+    const res = await fetch(
+      `${processMgr.getBackendBaseUrl()}/api/ai/vision/status/${encodeURIComponent(requestId)}`,
+      {
+        method: 'GET',
+        headers: { 'X-NEXUS-Token': SESSION_TOKEN },
+        signal: AbortSignal.timeout(5000),
+      }
+    );
+    const data: any = await res.json().catch(() => ({}));
+    if (res.ok && data?.status === 'completed' && typeof reqObj.captureId === 'string' && reqObj.captureId) {
+      const comp = captureStaging.completeSuccessfulAsk(reqObj.captureId.trim(), expectedGenSeq);
+      return {
+        ...data,
+        captureRetained: comp.retained,
+        retentionMode: comp.retentionMode,
+        captureMeta: comp.meta,
+      };
+    }
+    return data;
+  } catch (err: any) {
+    return { status: 'unknown', error: err?.message || 'Could not reach backend status endpoint.' };
+  }
+});
+
+ipcMain.handle('companion:send-context-to-chat', async (event, rawReq: unknown) => {
+  if (!isTrustedRendererFrame(event)) {
+    throw new Error('Unauthorized IPC companion:send-context-to-chat request');
+  }
+  const reqObj = (rawReq && typeof rawReq === 'object' ? rawReq : {}) as {
+    captureId?: unknown;
+    promptSummary?: unknown;
+    answerSummary?: unknown;
+  };
+  let meta = captureStaging.getMeta();
+  if (meta && meta.confirmed && meta.retentionMode === 'single_turn') {
+    const upgraded = captureStaging.setRetentionMode(meta.captureId, 'ttl_5m', meta.generationSeq);
+    if (upgraded.ok) {
+      meta = upgraded.meta;
+    }
+  }
+  if (!meta && typeof reqObj.answerSummary !== 'string') {
+    return { ok: false, error: 'No confirmed screen capture or vision summary is active to send.' };
+  }
+
+  await enterMainMode();
+  const payload = {
+    type: 'screen_context_handoff',
+    context: {
+      captureId: meta?.captureId ?? null,
+      generationSeq: meta?.generationSeq ?? null,
+      mode: meta?.mode ?? null,
+      sourceLabel: meta?.sourceLabel ?? 'Screen Vision',
+      width: meta?.width ?? null,
+      height: meta?.height ?? null,
+      scaleFactor: meta?.scaleFactor ?? 1,
+      confirmed: Boolean(meta?.confirmed),
+      capturedAt: meta?.capturedAt ?? Date.now(),
+      retentionMode: meta?.retentionMode ?? null,
+      expiresAt: meta?.expiresAt ?? null,
+      stale: Boolean(meta?.stale),
+      warningText: meta?.warningText ?? null,
+      promptSummary: typeof reqObj.promptSummary === 'string' ? reqObj.promptSummary.slice(0, 500) : null,
+      answerSummary: typeof reqObj.answerSummary === 'string' ? reqObj.answerSummary.slice(0, 2000) : null,
+    },
+  };
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('companion:state-update', payload);
+  }
+  return { ok: true, context: payload.context };
+});
+
+ipcMain.handle('companion:vision-cancel', async (event, rawReq: unknown) => {
+  if (!isTrustedRendererFrame(event)) {
+    throw new Error('Unauthorized IPC companion:vision-cancel request');
+  }
+  const requestId =
+    rawReq && typeof rawReq === 'object' && typeof (rawReq as { requestId?: unknown }).requestId === 'string'
+      ? String((rawReq as { requestId: string }).requestId).trim()
+      : '';
+  if (!requestId) {
+    return { cancelled_confirmed: false, error: 'requestId is required.' };
+  }
+  try {
+    const res = await fetch(
+      `${processMgr.getBackendBaseUrl()}/api/ai/vision/cancel/${encodeURIComponent(requestId)}`,
+      {
+        method: 'POST',
+        headers: { 'X-NEXUS-Token': SESSION_TOKEN },
+        signal: AbortSignal.timeout(5000),
+      }
+    );
+    return await res.json().catch(() => ({ cancelled_confirmed: false }));
+  } catch (err: any) {
+    return { cancelled_confirmed: false, error: err?.message || 'Cancel request failed.' };
+  }
 });
 
 ipcMain.handle('region-select:submit', async (event, rawRegion: unknown) => {

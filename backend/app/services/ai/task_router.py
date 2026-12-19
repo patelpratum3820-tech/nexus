@@ -53,7 +53,11 @@ def recommend_model_route(
             return MODEL_REGISTRY[tag]
         entry = catalog_map.get(tag)
         if entry:
-            return build_custom_model_spec(tag, size_gb=entry.get("size_gb"))
+            return build_custom_model_spec(
+                tag,
+                size_gb=entry.get("size_gb"),
+                show_capabilities=entry.get("show_capabilities"),
+            )
         return None
 
     def _is_usable(tag: str) -> bool:
@@ -202,4 +206,114 @@ def recommend_model_route(
         "capabilities": list(spec.capabilities),
         "hardware_tier": tier_info["hardware_tier"],
         "permissions_used": ["loopback_inference_only", f"min_ram_{spec.min_ram_gb:.1f}gb"],
+    }
+
+
+def recommend_vision_model(
+    catalog_models: List[Dict[str, Any]],
+    requested_model: Optional[str] = None,
+    resource_mgr: Optional[ResourceManager] = None,
+    reclaimable_ram_gb: float = 0.0,
+) -> Dict[str, Any]:
+    """
+    Deterministically select a verified installed vision model using explicit request,
+    saved Settings `vision` task slot, or hardware-scored auto ranking.
+    """
+    rm = resource_mgr or ResourceManager.get_instance()
+    catalog_map = {m["name"]: m for m in catalog_models if isinstance(m, dict) and m.get("name")}
+    installed_vision = [
+        m for m in catalog_models
+        if isinstance(m, dict)
+        and m.get("name")
+        and m.get("is_installed")
+        and (
+            m.get("supports_vision")
+            or (MODEL_REGISTRY.get(m["name"]) and MODEL_REGISTRY[m["name"]].supports_vision)
+        )
+    ]
+
+    if requested_model and requested_model.strip():
+        tag = requested_model.strip()
+        entry = catalog_map.get(tag)
+        spec = MODEL_REGISTRY.get(tag) or (
+            build_custom_model_spec(tag, size_gb=entry.get("size_gb"), show_capabilities=entry.get("show_capabilities"))
+            if entry
+            else None
+        )
+        if not spec or not spec.supports_vision:
+            raise ValueError(f"Model '{tag}' does not have verified vision capability.")
+        admitted, note = rm.check_inference_admission(
+            min_ram_override_gb=spec.min_ram_gb,
+            reclaimable_ram_gb=reclaimable_ram_gb,
+        )
+        return {
+            "selected_model": spec.tag,
+            "display_name": spec.display_name,
+            "admitted": admitted,
+            "admission_note": note,
+            "reason": f"Explicit vision selection: {spec.display_name}.",
+            "requires_confirmation": spec.requires_confirmation,
+            "runtime_num_ctx": spec.runtime_num_ctx,
+            "language_support": spec.language_support,
+        }
+
+    if not installed_vision:
+        raise ValueError(
+            "No local vision model is installed yet. Open Settings -> Setup & Hardware to install a compatible vision model (e.g. moondream:latest or gemma3:4b)."
+        )
+
+    try:
+        task_cfg = load_task_assignments()
+        assigned_vision = (task_cfg.get("assignments") or {}).get("vision")
+    except Exception:
+        assigned_vision = None
+
+    if assigned_vision and assigned_vision in {m["name"] for m in installed_vision}:
+        tag = assigned_vision
+        entry = catalog_map[tag]
+        spec = MODEL_REGISTRY.get(tag) or build_custom_model_spec(
+            tag, size_gb=entry.get("size_gb"), show_capabilities=entry.get("show_capabilities")
+        )
+        admitted, note = rm.check_inference_admission(
+            min_ram_override_gb=spec.min_ram_gb,
+            reclaimable_ram_gb=reclaimable_ram_gb,
+        )
+        if admitted:
+            return {
+                "selected_model": spec.tag,
+                "display_name": spec.display_name,
+                "admitted": True,
+                "admission_note": None,
+                "reason": f"Settings Vision task slot -> {spec.display_name}.",
+                "requires_confirmation": spec.requires_confirmation,
+                "runtime_num_ctx": spec.runtime_num_ctx,
+                "language_support": spec.language_support,
+            }
+
+    # Auto rank installed vision models by compatibility & fit
+    candidates = []
+    for entry in installed_vision:
+        tag = entry["name"]
+        spec = MODEL_REGISTRY.get(tag) or build_custom_model_spec(
+            tag, size_gb=entry.get("size_gb"), show_capabilities=entry.get("show_capabilities")
+        )
+        admitted, note = rm.check_inference_admission(
+            min_ram_override_gb=spec.min_ram_gb,
+            reclaimable_ram_gb=reclaimable_ram_gb,
+        )
+        size_gb = float(entry.get("size_gb") or spec.size_gb or 1.5)
+        score = (200.0 if admitted else -200.0) - (size_gb * 5.0) - (30.0 if spec.requires_confirmation else 0.0)
+        candidates.append((score, tag, spec, admitted, note))
+
+    candidates.sort(key=lambda item: (-item[0], item[1]))
+    _, tag, spec, admitted, note = candidates[0]
+    return {
+        "selected_model": spec.tag,
+        "display_name": spec.display_name,
+        "admitted": admitted,
+        "admission_note": note,
+        "reason": f"Auto-selected compatible vision model: {spec.display_name}.",
+        "requires_confirmation": spec.requires_confirmation,
+        "runtime_num_ctx": spec.runtime_num_ctx,
+        "language_support": spec.language_support,
     }
