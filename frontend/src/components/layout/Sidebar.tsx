@@ -1,11 +1,19 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AudioLines,
   Bookmark,
+  Database,
   FileText,
+  FolderKanban,
+  Globe,
+  History,
+  LayoutDashboard,
+  MessageSquare,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
   Search,
+  Settings,
   Trash2,
   X
 } from 'lucide-react';
@@ -304,6 +312,41 @@ export const Sidebar: React.FC<SidebarProps> = ({
           )}
         </div>
       )}
+
+      {/* Quick Workspace Module Links (keeps Header clean while surfacing all Batch 1-11 tools) */}
+      <div className="pt-2 border-t border-[var(--spatial-border)] flex flex-col gap-1 shrink-0">
+        {([
+          { id: 'today', label: 'Today Overview', icon: LayoutDashboard },
+          { id: 'chat', label: 'Chat & Revisions', icon: MessageSquare },
+          { id: 'voice', label: 'Voice Studio', icon: AudioLines },
+          { id: 'projects', label: 'Projects & Files', icon: FolderKanban },
+          { id: 'research', label: 'Research Sources', icon: Globe },
+          { id: 'actions', label: 'Actions & Routines', icon: History },
+          { id: 'memory', label: 'Memory & Notes', icon: Database },
+          { id: 'settings', label: 'Settings', icon: Settings },
+        ] as const).map((item) => {
+          const Icon = item.icon;
+          const active = activeTab === item.id || (item.id === 'projects' && activeTab === 'discovery');
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => onSelectTab(item.id)}
+              title={item.label}
+              className={`w-full px-2.5 py-1.5 rounded-xl text-xs flex items-center gap-2 transition-colors ${
+                isCollapsed ? 'justify-center px-0' : ''
+              } ${
+                active
+                  ? 'bg-spatial-ink text-spatial-inv font-medium'
+                  : 'text-spatial-muted hover:bg-[var(--spatial-soft)] hover:text-spatial-ink'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5 shrink-0" />
+              {!isCollapsed && <span className="truncate">{item.label}</span>}
+            </button>
+          );
+        })}
+      </div>
     </aside>
   );
 };

@@ -4,9 +4,9 @@
 
 <br/><br/>
 
-<img src="./assets/logo.svg" alt="NEXUS Logo" width="80" height="80" />
+<img src="./assets/logo.svg" alt="NexusBlob Logo" width="80" height="80" />
 
-# NEXUS
+# NexusBlob
 
 **Local-First AI Desktop Workspace with Safe PC Actions & Real-Time Hardware Guardrails**
 
@@ -14,12 +14,12 @@
 [![FastAPI](https://img.shields.io/badge/Backend-FastAPI%20(:8765)-green.svg)](https://fastapi.tiangolo.com/)
 [![Electron](https://img.shields.io/badge/Desktop-Electron-47848F.svg)](https://www.electronjs.org/)
 [![React](https://img.shields.io/badge/Frontend-React%2019%20%2B%20TypeScript-61DAFB.svg)](https://react.dev/)
-[![Tests: 177 Backend · 5 Frontend · 2 Desktop](https://img.shields.io/badge/Tests-184%20Passing-brightgreen.svg)](docs/TESTING.md)
+[![Tests: 249 Backend · 5 Frontend · 5 Desktop](https://img.shields.io/badge/Tests-259%20Passing-brightgreen.svg)](docs/TESTING.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 <br/>
 
-<img src="./assets/nexus_showcase.jpg" alt="NEXUS Workspace & Mini Dynamic Island Showcase" width="100%" />
+<img src="./assets/nexus_showcase.jpg" alt="NexusBlob Workspace & MINI BLOB Showcase" width="100%" />
 
 </div>
 
@@ -27,12 +27,12 @@
 
 ## Overview
 
-**NEXUS** is a visionOS-inspired Spatial Glass (Light & Dark), local-first personal AI desktop workspace engineered for ordinary Windows laptops (e.g., 16 GB RAM, no dedicated GPU) to run small language models locally and execute allowlisted OS actions safely without saturating host hardware.
+**NexusBlob** (formerly NEXUS) is a Luminous Spatial Glass (Light & Dark), local-first personal AI desktop workspace engineered to run small language and vision models locally on consumer laptops and execute allowlisted OS actions safely without saturating host hardware.
 
-Instead of blindly forwarding action commands to an unconstrained chat model or saturating laptop memory, NEXUS puts a deterministic **Level 2 Action Router**, a **Win32 Hardware Admission Guard**, and **per-launch `X-NEXUS-Token` IPC security** ahead of local model inference (`Ollama` or standalone `llama-server` GGUF).
+Instead of blindly forwarding action commands to an unconstrained chat model or saturating laptop memory, NexusBlob puts a deterministic **Level 2 Action Router**, a **Win32 Hardware Admission Guard**, and **per-launch `X-NEXUS-Token` IPC security** ahead of local model inference (`Ollama` or standalone `llama-server` GGUF).
 
-- **Full Desktop Workspace (`NEXUS.exe`)**: Clean `Chat | Projects | Settings` top bar, streaming chat with FTS5 searchable history, multi-model switcher & criteria task router, **Developer Project Planner & Option Advisor** + read-only code folder helper, Light/Dark Spatial Glass themes, and Settings access to **Action Log (with 24h File Organizer Undo)**, **Visible Memory & Reminders**, and **Permissioned Research**.
-- **Spatial Glass Mini Dynamic Island (`Alt+Space` / `Alt+Shift+V`)**: Compact top-center orb companion pill with Push-to-Talk voice, quick commands, clipboard helper, and clean dismiss controls (`X` hides cleanly, never orphaned on main window exit).
+- **Full Desktop Workspace (`NexusBlob` / Electron)**: `Today | Chat | Voice | Projects | Settings` top bar, streaming chat with SQLite FTS5 searchable history, **Conversation Revisions & Branching**, multi-model switcher & criteria task router, **Developer Project Planner & Option Advisor** + read-only code folder helper, Light/Dark Spatial Glass themes, and Settings access to **Action Log (with 24h Undo)**, **Visible Memory & Reminders**, **Approved Routines**, **Voice Studio**, **Email Notifier (metadata-only)**, and **Permissioned Research**.
+- **Floating Companion (`MINI BLOB`, `Ctrl+Shift+M` / `Alt+Space`)**: Compact dark-glass floating orb with explicit user-confirmed screen/window/region capture, streaming local vision (`POST /api/ai/vision/stream`), retention modes (`Single Turn` / `Keep Until Cleared` / `5-Min Auto-Clear`), and 1-click **"Send to Chat"** contextual handoff.
 
 ---
 

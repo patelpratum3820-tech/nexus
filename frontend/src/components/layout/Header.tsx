@@ -44,7 +44,9 @@ interface HeaderProps {
 }
 
 const NAV_ITEMS: { id: NavigationTab; label: string }[] = [
+  { id: 'today', label: 'Today' },
   { id: 'chat', label: 'Chat' },
+  { id: 'voice', label: 'Voice' },
   { id: 'projects', label: 'Projects' },
   { id: 'settings', label: 'Settings' },
 ];
@@ -151,8 +153,8 @@ export const Header: React.FC<HeaderProps> = ({
           <div className="relative" ref={menuRef}>
             <div className="vision-pill rounded-full px-3.5 py-1.5 flex items-center gap-2.5">
               <div className="flex items-center gap-2">
-                <NexusLogo size={20} />
-                <span className="font-semibold text-sm tracking-tight text-spatial-ink">NEXUS</span>
+                <NexusLogo size={20} variant="crystal" />
+                <span className="font-semibold text-sm tracking-tight text-spatial-ink">NexusBlob</span>
               </div>
               <span className="w-px h-4 bg-current opacity-15" />
               <button
@@ -409,7 +411,7 @@ export const Header: React.FC<HeaderProps> = ({
             type="button"
             onClick={() => setShowExitConfirm(true)}
             className="p-1 text-spatial-muted hover:text-spatial-red rounded-full hover:bg-[var(--spatial-soft)] transition-colors"
-            title="Exit NEXUS cleanly"
+            title="Exit NexusBlob cleanly"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -422,7 +424,7 @@ export const Header: React.FC<HeaderProps> = ({
           <div className="vision-pill rounded-3xl max-w-md w-full p-6 space-y-4">
             <div className="flex items-center gap-3 text-spatial-amber">
               <AlertTriangle className="w-5 h-5" />
-              <h2 className="text-sm font-semibold text-spatial-ink">Fully Exit NEXUS?</h2>
+              <h2 className="text-sm font-semibold text-spatial-ink">Fully Exit NexusBlob?</h2>
             </div>
             <p className="text-xs text-spatial-muted leading-relaxed">
               This will cleanly shut down the local AI server, close SQLite connections, and dismiss the background Mini Blob.

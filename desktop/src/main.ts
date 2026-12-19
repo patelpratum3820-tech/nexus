@@ -61,7 +61,7 @@ let miniIdleTimer: NodeJS.Timeout | null = null;
 const MINI_IDLE_UNLOAD_MS = 120_000;
 let latestBackgroundTask: Record<string, any> = {
   active: false,
-  title: 'NEXUS Ready',
+  title: 'NexusBlob Ready',
   detail: 'Background companion standby',
   progress: 0,
   status: 'idle',
@@ -237,7 +237,7 @@ async function listUserSelectableCaptureSources(): Promise<{
       if (!s.id.startsWith('window:')) return false;
       const name = (s.name || '').trim();
       if (!name) return false;
-      if (name === 'NEXUS MINI BLOB' || name === 'NEXUS Region Capture') return false;
+      if (name === 'NexusBlob MINI BLOB' || name === 'NexusBlob Region Capture' || name === 'NEXUS MINI BLOB' || name === 'NEXUS Region Capture') return false;
       return true;
     })
     .slice(0, 24)
@@ -407,7 +407,7 @@ async function startRegionCaptureSession(): Promise<{
         skipTaskbar: true,
         hasShadow: false,
         focusable: true,
-        title: 'NEXUS Region Capture',
+        title: 'NexusBlob Region Capture',
         webPreferences: {
           preload: path.join(__dirname, 'preload.js'),
           contextIsolation: true,
@@ -734,12 +734,12 @@ async function createMainWindow(): Promise<void> {
     height: 820,
     minWidth: 960,
     minHeight: 620,
-    backgroundColor: '#E4E2DD',
+    backgroundColor: '#E6E8EC',
     frame: true,
     titleBarStyle: 'default',
     autoHideMenuBar: true,
     icon: fs.existsSync(ICON_ICO_PATH) ? ICON_ICO_PATH : ICON_PNG_PATH,
-    title: 'NEXUS — Personal AI OS',
+    title: 'NexusBlob — Personal AI Workspace',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -935,7 +935,7 @@ function buildTrayMenu(): Menu {
   const configuredShortcut = getCompanionStore().getState().shortcut || 'Ctrl+Shift+M';
   return Menu.buildFromTemplate([
     {
-      label: 'Open NEXUS Workspace',
+      label: 'Open NexusBlob Workspace',
       click: () => {
         void enterMainMode();
       },
@@ -959,7 +959,7 @@ function buildTrayMenu(): Menu {
     },
     { type: 'separator' },
     {
-      label: 'Quit NEXUS Cleanly',
+      label: 'Quit NexusBlob Cleanly',
       click: async () => {
         isExplicitQuitting = true;
         await processMgr.stopAll();
@@ -988,7 +988,7 @@ function createTray(): void {
     console.warn('[Main] System tray unavailable in current session:', err);
     return;
   }
-  tray.setToolTip('NEXUS Personal AI OS (Alt+Space to toggle Mini Blob)');
+  tray.setToolTip('NexusBlob Personal AI Workspace (Alt+Space to toggle Mini Blob)');
   tray.setContextMenu(buildTrayMenu());
   tray.on('double-click', () => {
     void enterMainMode();
@@ -1233,6 +1233,16 @@ ipcMain.on('app:exit', async (event) => {
 ipcMain.on('app:minimize', (event) => {
   if (!isTrustedRendererFrame(event)) return;
   mainWindow?.minimize();
+});
+
+ipcMain.on('app:toggle-maximize', (event) => {
+  if (!isTrustedRendererFrame(event)) return;
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (mainWindow.isMaximized()) {
+    mainWindow.unmaximize();
+  } else {
+    mainWindow.maximize();
+  }
 });
 
 ipcMain.on('app:enter-mini-mode', (event) => {

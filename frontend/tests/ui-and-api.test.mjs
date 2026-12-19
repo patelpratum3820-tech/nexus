@@ -112,6 +112,9 @@ test('ActionLogView renders audit header, MemoryManager, ProjectList, Header, an
       onSelectModel: () => {},
     })
   );
+  assert.ok(headerHtml.includes('NexusBlob'), 'Header should display NexusBlob brand');
+  assert.ok(headerHtml.includes('Today'), 'Header should include Today tab');
+  assert.ok(headerHtml.includes('Voice'), 'Header should include Voice tab');
   assert.ok(headerHtml.includes('Auto'), 'Header should display Auto routing toggle');
   assert.ok(headerHtml.includes('Projects'), 'Header should keep Projects tab');
   assert.equal(headerHtml.includes('>Research<'), false, 'Header should not clutter top nav with Research');
@@ -232,7 +235,7 @@ test('SettingsView derives hardware-scaled RAM presets without exceeding host RA
   assert.ok(settings16Html.includes('Dark Mode'));
   assert.ok(settings16Html.includes('MINI BLOB Floating Companion'));
   assert.ok(settings16Html.includes('Enable Floating MINI BLOB'));
-  assert.ok(settings16Html.includes('Launch MINI BLOB Automatically When NEXUS Starts (OFF by Default)'));
+  assert.ok(settings16Html.includes('Launch MINI BLOB Automatically When NexusBlob Starts (OFF by Default)'));
   assert.ok(settings16Html.includes('Windows OS login startup remains disabled'));
   assert.ok(settings16Html.includes('Global Toggle Shortcut'));
   assert.ok(settings16Html.includes('Screen Capture'));
@@ -356,4 +359,46 @@ test('ToastStack, WAV encoder, VoiceSettingsCard, SourceCardsList, and motion CS
   );
   assert.ok(workspaceHtml.includes('Screen Context: VS Code (1280×720)'), 'Workspace renders attached screen context bar');
   assert.ok(workspaceHtml.includes('Clear Context'), 'Workspace renders Clear Context button');
+
+  const { TodayDashboard } = await importTsxModule('src/components/today/TodayDashboard.tsx');
+  const todayHtml = ReactDOMServer.renderToStaticMarkup(
+    React.createElement(TodayDashboard, {
+      metrics: {
+        cpu_percent: 18,
+        ram_used_gb: 6.4,
+        ram_total_gb: 16.0,
+        ram_available_gb: 9.6,
+        ram_load_percent: 40,
+        status: 'normal',
+        active_tasks_count: 0,
+        can_start_heavy_task: true,
+        timestamp: 0,
+      },
+      selectedModel: 'gemma3:1b',
+      providerStatus: null,
+      conversations: [],
+      onSelectConversation: () => {},
+      onOpenChat: () => {},
+      onOpenTab: () => {},
+    })
+  );
+  assert.ok(todayHtml.includes('NexusBlob Privacy Core'), 'TodayDashboard renders real NexusBlob privacy panel');
+  assert.ok(todayHtml.includes('Tasks &amp; Reminders'), 'TodayDashboard renders real Notes/Reminders card');
+  assert.equal(todayHtml.includes('14 mails'), false, 'TodayDashboard must never contain fabricated email counts');
+
+  const { VoiceStudioView } = await importTsxModule('src/components/voice/VoiceStudioView.tsx');
+  const voiceStudioHtml = ReactDOMServer.renderToStaticMarkup(
+    React.createElement(VoiceStudioView, {
+      onSendToChat: () => {},
+      onOpenSettings: () => {},
+    })
+  );
+  assert.ok(voiceStudioHtml.includes('Voice Studio'), 'VoiceStudioView renders Voice Studio title');
+  assert.ok(voiceStudioHtml.includes('Push to Talk'), 'VoiceStudioView renders Push to Talk action');
+
+  const { GlassIntroOverlay } = await importTsxModule('src/components/intro/GlassIntroOverlay.tsx');
+  const introHtml = ReactDOMServer.renderToStaticMarkup(
+    React.createElement(GlassIntroOverlay, { onComplete: () => {} })
+  );
+  assert.ok(introHtml.includes('NexusBlob Workspace'), 'GlassIntroOverlay renders NexusBlob Workspace badge');
 });

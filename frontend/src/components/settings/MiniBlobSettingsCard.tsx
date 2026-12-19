@@ -142,8 +142,8 @@ export const MiniBlobSettingsCard: React.FC = () => {
       setNotice({
         tone: 'ok',
         text: next.launchOnStartup
-          ? 'MINI BLOB will open automatically when NEXUS launches (while enabled).'
-          : 'Auto-launch with NEXUS disabled.',
+          ? 'MINI BLOB will open automatically when NexusBlob launches (while enabled).'
+          : 'Auto-launch with NexusBlob disabled.',
       });
     } catch (err) {
       setNotice({
@@ -222,7 +222,7 @@ export const MiniBlobSettingsCard: React.FC = () => {
             <span>MINI BLOB Floating Companion</span>
           </h2>
           <p className="text-[11.5px] text-spatial-muted mt-0.5">
-            Independent desktop orb with dark-glass UI and saved coordinates. Keeps main NEXUS chat untouched.
+            Independent desktop orb with dark-glass UI and saved coordinates. Keeps main NexusBlob chat untouched.
           </p>
         </div>
 
@@ -279,10 +279,10 @@ export const MiniBlobSettingsCard: React.FC = () => {
         <div className="flex items-center justify-between gap-4 pb-2.5 border-b border-black/[0.06] dark:border-white/[0.08]">
           <div>
             <span className="text-xs font-semibold text-spatial-ink block">
-              Launch MINI BLOB Automatically When NEXUS Starts (OFF by Default)
+              Launch MINI BLOB Automatically When NexusBlob Starts (OFF by Default)
             </span>
             <span className="text-[11px] text-spatial-muted">
-              Shows MINI BLOB automatically when NEXUS opens (if enabled). Windows OS login startup remains disabled.
+              Shows MINI BLOB automatically when NexusBlob opens (if enabled). Windows OS login startup remains disabled.
             </span>
           </div>
           <button
@@ -364,7 +364,7 @@ export const MiniBlobSettingsCard: React.FC = () => {
           Requires at least one modifier (<span className="font-mono">Ctrl</span>,{' '}
           <span className="font-mono">Alt</span>, <span className="font-mono">Shift</span>) plus key.{' '}
           <span className="font-mono">Alt+Space</span> (Mini Mode) and{' '}
-          <span className="font-mono">Alt+Shift+V</span> (Voice) are reserved by NEXUS.
+          <span className="font-mono">Alt+Shift+V</span> (Voice) are reserved by NexusBlob.
         </p>
 
         {state.enabled && state.shortcutConflict && (
@@ -445,7 +445,7 @@ export const MiniBlobSettingsCard: React.FC = () => {
             ? vision.reason
             : vision.screenCaptureSupported
             ? 'User-triggered screen, window, and region capture is active with preview confirmation and temporary RAM staging (not saved to disk). Camera access and local Ollama vision inference remain disabled until Batch 5.'
-            : 'Screen capture and camera access are not enabled yet in this preview. Inside NEXUS Desktop, user-triggered capture stays volatile in RAM with camera access and background Ollama calls disabled.'}
+            : 'Screen capture and camera access are not enabled yet in this preview. Inside NexusBlob Desktop, user-triggered capture stays volatile in RAM with camera access and background Ollama calls disabled.'}
         </p>
 
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[10.5px] font-mono text-spatial-muted">
@@ -460,7 +460,7 @@ export const MiniBlobSettingsCard: React.FC = () => {
 
       {!desktopSupported && (
         <p className="text-[11px] text-spatial-muted">
-          Desktop Electron bridge not detected in browser preview. Run inside NEXUS Desktop to manage the floating MINI BLOB window.
+          Desktop Electron bridge not detected in browser preview. Run inside NexusBlob Desktop to manage the floating MINI BLOB window.
         </p>
       )}
 

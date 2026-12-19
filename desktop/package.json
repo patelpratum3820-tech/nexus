@@ -1,7 +1,7 @@
 {
   "name": "nexus-desktop",
   "version": "1.5.0",
-  "description": "NEXUS Desktop Shell with Process Supervisor & Dynamic Island",
+  "description": "NexusBlob Desktop Shell with Process Supervisor & MINI BLOB",
   "main": "dist/main.js",
   "scripts": {
     "build": "tsc",
@@ -10,8 +10,8 @@
     "start": "tsc && electron ."
   },
   "build": {
-    "appId": "com.nexus.localai.os",
-    "productName": "NEXUS AI",
+    "appId": "com.nexusblob.localai.os",
+    "productName": "NexusBlob",
     "directories": {
       "output": "../release"
     },

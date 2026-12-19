@@ -1461,7 +1461,7 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
                   <div className="flex items-center justify-between gap-3 flex-wrap">
                     <div className="flex items-center gap-2 min-w-0">
                       <NexusLogo size={24} />
-                      <span className="text-sm font-semibold text-spatial-ink">NEXUS</span>
+                      <span className="text-sm font-semibold text-spatial-ink">NexusBlob</span>
                       <span className="text-xs font-mono text-spatial-teal tabular-nums truncate">
                         {m.isMock ? 'Mock' : m.model || selectedModel}
                         {m.tps && !m.wasCancelled ? ` · ${m.tps} tok/s` : ''}
@@ -1648,7 +1648,7 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
                             type="button"
                             onClick={() => void handlePlanDecision(m.id, true, 'session')}
                             className="px-3 py-1.5 rounded-full vision-field text-xs text-spatial-teal font-medium hover:opacity-80"
-                            title="Trust this domain for this NEXUS session"
+                            title="Trust this domain for this NexusBlob session"
                           >
                             Session
                           </button>
@@ -1978,7 +1978,7 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
                 ? `Stopping ${activeSpec.display_name}...`
                 : isGenerating
                 ? `Generating with ${activeSpec.display_name}...`
-                : 'Ask NEXUS anything... (or press Alt+Shift+V for Voice)'
+                : 'Ask NexusBlob anything... (or press Alt+Shift+V for Voice)'
             }
             className="flex-1 bg-transparent border-none text-sm text-code-ink placeholder:text-code-muted py-1.5 focus:outline-none resize-none max-h-28 disabled:opacity-50"
           />

@@ -3,6 +3,9 @@ import { Header } from './components/layout/Header';
 import { Sidebar } from './components/layout/Sidebar';
 import { InfoPanel } from './components/layout/InfoPanel';
 import { ConversationWorkspace } from './components/chat/ConversationWorkspace';
+import { TodayDashboard } from './components/today/TodayDashboard';
+import { VoiceStudioView } from './components/voice/VoiceStudioView';
+import { GlassIntroOverlay } from './components/intro/GlassIntroOverlay';
 import { ProjectDiscovery } from './components/discovery/ProjectDiscovery';
 import { ProjectList } from './components/projects/ProjectList';
 import { MemoryManager } from './components/memory/MemoryManager';
@@ -86,7 +89,18 @@ export const App: React.FC = () => {
   const isWindowVisible = useWindowActive();
   const { theme, setTheme, toggleTheme } = useThemeMode();
 
-  const [activeTab, setActiveTab] = useState<NavigationTab>('chat');
+  const [activeTab, setActiveTab] = useState<NavigationTab>('today');
+  const [showIntro, setShowIntro] = useState<boolean>(() => {
+    try {
+      if (typeof window !== 'undefined' && window.location?.search?.includes('skipIntro=1')) return false;
+      if (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('nexusblob_intro_seen') === '1') {
+        return false;
+      }
+      return true;
+    } catch {
+      return true;
+    }
+  });
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [isInfoPanelOpen, setIsInfoPanelOpen] = useState(false);
   const [activeProject, setActiveProject] = useState<Project | null>(null);
@@ -298,8 +312,18 @@ export const App: React.FC = () => {
   };
 
   return (
-    <div className="w-screen h-screen vision-backdrop p-3.5 sm:p-4 flex flex-col gap-3.5 text-spatial-ink overflow-hidden">
-      {/* Detached Floating 3-Pill visionOS Header */}
+    <div className="w-screen h-screen pearl-silk-canvas p-3.5 sm:p-4 flex flex-col gap-3.5 text-spatial-ink overflow-hidden">
+      {showIntro && (
+        <GlassIntroOverlay
+          onComplete={() => {
+            setShowIntro(false);
+            try {
+              if (typeof sessionStorage !== 'undefined') sessionStorage.setItem('nexusblob_intro_seen', '1');
+            } catch {}
+          }}
+        />
+      )}
+      {/* Detached Floating 3-Pill Spatial Header */}
       <Header
         onMinimize={handleMinimize}
         onExit={handleExit}
@@ -387,8 +411,36 @@ export const App: React.FC = () => {
           onDeleteConversation={(id) => void handleDeleteConversation(id)}
         />
 
-        <main className="flex-1 h-full min-w-0 vision-glass rounded-3xl overflow-hidden flex flex-col">
+        <main className="flex-1 h-full min-w-0 spatial-shell rounded-3xl overflow-hidden flex flex-col">
           <div key={activeTab} className="flex-1 min-h-0 flex flex-col nx-tab-enter">
+            {activeTab === 'today' && (
+              <TodayDashboard
+                metrics={metrics}
+                selectedModel={selectedModel}
+                providerStatus={providerStatus}
+                conversations={conversations}
+                onSelectConversation={(id) => {
+                  setActiveConversationId(id);
+                  setActiveTab('chat');
+                }}
+                onOpenChat={(prompt) => {
+                  if (prompt) setPendingExternalPrompt(prompt);
+                  setActiveTab('chat');
+                }}
+                onOpenTab={setActiveTab}
+              />
+            )}
+
+            {activeTab === 'voice' && (
+              <VoiceStudioView
+                onSendToChat={(text) => {
+                  setPendingExternalPrompt(text);
+                  setActiveTab('chat');
+                }}
+                onOpenSettings={() => setActiveTab('settings')}
+              />
+            )}
+
             {activeTab === 'chat' && (
             <ConversationWorkspace
               onStartDiscovery={() => setActiveTab('discovery')}

@@ -1,4 +1,13 @@
-export type NavigationTab = 'chat' | 'projects' | 'discovery' | 'research' | 'actions' | 'memory' | 'settings';
+export type NavigationTab =
+  | 'today'
+  | 'chat'
+  | 'voice'
+  | 'projects'
+  | 'discovery'
+  | 'research'
+  | 'actions'
+  | 'memory'
+  | 'settings';
 export type ApprovalScope = 'once' | 'session' | 'always';
 
 export interface ModelBenchmarkEntry {

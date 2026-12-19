@@ -22,8 +22,28 @@ export default {
         'code-ink': '#F5F5F7',
         'code-muted': '#A1A1AA',
         'code-accent': '#67E8F9',
+        pearl: {
+          DEFAULT: '#E8EAEE',
+          warm: '#F6EEE0',
+          glass: 'rgba(255, 255, 255, 0.36)',
+          card: 'rgba(255, 255, 255, 0.78)',
+          elevated: 'rgba(255, 255, 255, 0.90)',
+        },
+        ink: {
+          DEFAULT: 'var(--spatial-ink)',
+          muted: 'var(--spatial-muted)',
+          subtle: '#8B909A',
+        },
+        icy: {
+          DEFAULT: '#38BDF8',
+          soft: 'rgba(56, 189, 248, 0.16)',
+          deep: '#0071A4',
+        },
         obsidian: {
           DEFAULT: 'var(--obsidian-bg)',
+          soft: '#181A20',
+          pill: 'rgba(24, 25, 29, 0.92)',
+          muted: '#262932',
           50: 'var(--spatial-soft)',
           100: 'var(--spatial-soft)',
           200: 'var(--spatial-soft)',

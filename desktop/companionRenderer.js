@@ -845,7 +845,7 @@
       if (res.context?.retentionMode && currentCapture) {
         currentCapture = { ...currentCapture, retentionMode: res.context.retentionMode, expiresAt: res.context.expiresAt ?? null };
       }
-      showNotice('Sent context to NEXUS Chat.', 'ok');
+      showNotice('Sent context to NexusBlob Chat.', 'ok');
     } catch (err) {
       showNotice(err instanceof Error ? err.message : 'Context handoff failed.');
     }

@@ -24,6 +24,7 @@ export interface NexusIPCBridge {
     getMetrics: () => Promise<any>;
     exitApp: () => void;
     minimizeApp: () => void;
+    toggleMaximize: () => void;
     toggleCompanion: () => void;
     enterMiniMode: () => void;
     enterMainMode: () => void;
@@ -100,6 +101,7 @@ contextBridge.exposeInMainWorld('nexusAPI', {
     getMetrics: () => ipcRenderer.invoke('system:metrics'),
     exitApp: () => ipcRenderer.send('app:exit'),
     minimizeApp: () => ipcRenderer.send('app:minimize'),
+    toggleMaximize: () => ipcRenderer.send('app:toggle-maximize'),
     toggleCompanion: () => ipcRenderer.send('companion:toggle'),
     enterMiniMode: () => ipcRenderer.send('app:enter-mini-mode'),
     enterMainMode: () => ipcRenderer.send('app:enter-main-mode'),

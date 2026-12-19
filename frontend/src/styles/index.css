@@ -83,42 +83,83 @@ body {
   background: var(--spatial-teal);
 }
 
-/* visionOS Spatial Glass Surfaces */
-.vision-backdrop {
-  background-color: #E4E2DD;
+/* visionOS / Luminous Pearl-Silk Spatial Glass Surfaces */
+.vision-backdrop,
+.pearl-silk-canvas {
+  background-color: #E6E8EC;
   background-image:
-    radial-gradient(circle at 16% 16%, rgba(186, 214, 232, 0.78), transparent 55%),
-    radial-gradient(circle at 84% 20%, rgba(232, 218, 200, 0.86), transparent 55%),
-    radial-gradient(circle at 50% 88%, rgba(203, 218, 226, 0.72), transparent 60%);
+    radial-gradient(1100px 700px at 14% 12%, rgba(255, 255, 255, 0.92) 0%, rgba(255, 255, 255, 0) 60%),
+    radial-gradient(900px 650px at 84% 18%, rgba(226, 232, 240, 0.85) 0%, rgba(226, 232, 240, 0) 58%),
+    radial-gradient(1000px 650px at 65% 88%, rgba(244, 241, 235, 0.82) 0%, rgba(244, 241, 235, 0) 60%),
+    linear-gradient(135deg, #EDEFF2 0%, #DFE3EA 48%, #EBE8E2 100%);
 }
 
-html.dark .vision-backdrop {
+html.dark .vision-backdrop,
+html.dark .pearl-silk-canvas {
   background-color: #0C0E12;
   background-image:
-    radial-gradient(circle at 16% 16%, rgba(14, 116, 144, 0.20), transparent 55%),
-    radial-gradient(circle at 84% 20%, rgba(39, 39, 42, 0.45), transparent 55%),
+    radial-gradient(circle at 16% 16%, rgba(14, 116, 144, 0.22), transparent 55%),
+    radial-gradient(circle at 84% 20%, rgba(39, 39, 42, 0.48), transparent 55%),
     radial-gradient(circle at 50% 88%, rgba(15, 23, 42, 0.65), transparent 60%);
 }
 
-.vision-glass {
+.vision-glass,
+.spatial-shell {
   background: var(--glass-bg);
-  backdrop-filter: blur(48px) saturate(180%);
-  -webkit-backdrop-filter: blur(48px) saturate(180%);
+  backdrop-filter: blur(26px) saturate(155%);
+  -webkit-backdrop-filter: blur(26px) saturate(155%);
   border: 1px solid var(--glass-border);
   box-shadow: var(--glass-shadow);
 }
 
 .vision-pill,
-.nexus-card {
+.nexus-card,
+.glass-card {
   background: var(--pill-bg);
-  backdrop-filter: blur(32px) saturate(180%);
-  -webkit-backdrop-filter: blur(32px) saturate(180%);
+  backdrop-filter: blur(22px) saturate(165%);
+  -webkit-backdrop-filter: blur(22px) saturate(165%);
   border: 1px solid var(--pill-border);
   box-shadow: var(--pill-shadow);
 }
 
+.glass-pill-light {
+  background: var(--pill-bg);
+  border: 1px solid var(--pill-border);
+  box-shadow: 0 6px 18px -6px rgba(17, 19, 23, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+.warm-briefing-card {
+  background: linear-gradient(135deg, rgba(246, 238, 224, 0.88) 0%, rgba(255, 251, 245, 0.80) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.90);
+  box-shadow: 0 10px 26px -12px rgba(120, 96, 62, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+
+html.dark .warm-briefing-card {
+  background: linear-gradient(135deg, rgba(44, 38, 30, 0.82) 0%, rgba(28, 30, 38, 0.86) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 12px 28px -12px rgba(0, 0, 0, 0.45);
+}
+
+.obsidian-card {
+  background: linear-gradient(160deg, #16181E 0%, #0F1115 100%);
+  color: #FFFFFF;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow:
+    0 18px 38px -12px rgba(17, 19, 23, 0.36),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.electron-drag {
+  -webkit-app-region: drag;
+}
+
+.electron-no-drag {
+  -webkit-app-region: no-drag;
+}
+
 .vision-composer,
-.glass-composer {
+.glass-composer,
+.smoked-composer {
   background: var(--composer-bg);
   backdrop-filter: blur(36px) saturate(180%);
   -webkit-backdrop-filter: blur(36px) saturate(180%);
@@ -274,13 +315,25 @@ html.window-hidden * {
   transition-duration: 0ms !important;
 }
 
+.horizon-light-blade {
+  height: 2px;
+  width: 100%;
+  border-radius: 9999px;
+  background: linear-gradient(90deg, rgba(56, 189, 248, 0) 0%, #38BDF8 35%, #FFFFFF 50%, #38BDF8 65%, rgba(56, 189, 248, 0) 100%);
+}
+
+.intro-card-bloom {
+  animation: nx-tab-enter 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .nx-tab-enter,
   .nx-reveal,
   .nx-bar-grow-y,
   .nx-line-draw,
   .nx-toast-enter,
-  .nx-toast-exit {
+  .nx-toast-exit,
+  .intro-card-bloom {
     animation-duration: 1ms !important;
     animation-iteration-count: 1 !important;
     animation-delay: 0ms !important;

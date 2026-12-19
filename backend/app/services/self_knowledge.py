@@ -53,19 +53,19 @@ _LIMITS_RE = re.compile(
 )
 
 _RECENT_ACTIONS_RE = re.compile(
-    r"\b(?:recent\s+actions|action\s+log|activity\s+timeline|what\s+did\s+(?:you|nexus)\s+(?:just\s+)?(?:open|run|do)|show\s+(?:actions|timeline))\b",
+    r"\b(?:recent\s+actions|action\s+log|activity\s+timeline|what\s+did\s+(?:you|nexus(?:blob)?)\s+(?:just\s+)?(?:open|run|do)|show\s+(?:actions|timeline))\b",
     re.IGNORECASE,
 )
 
 _ABOUT_NEXUS_RE = re.compile(
-    r"(?:^\s*what\s+is\s+nexus\b|\bwhat\s+kind\s+of\s+(?:software|app|program|assistant)\s+is\s+nexus\b|"
-    r"\bwhat\s+does\s+nexus\s+do\b|\btell\s+me\s+about\s+nexus\b|"
-    r"\bnexus\s+version\b|\babout\s+nexus\b|\bcapabilities\s+are\s+active\b)",
+    r"(?:^\s*what\s+is\s+nexus(?:blob)?\b|\bwhat\s+kind\s+of\s+(?:software|app|program|assistant)\s+is\s+nexus(?:blob)?\b|"
+    r"\bwhat\s+does\s+nexus(?:blob)?\s+do\b|\btell\s+me\s+about\s+nexus(?:blob)?\b|"
+    r"\bnexus(?:blob)?\s+version\b|\babout\s+nexus(?:blob)?\b|\bcapabilities\s+are\s+active\b)",
     re.IGNORECASE,
 )
 
 _STAGE_B_HINT_RE = re.compile(
-    r"\b(?:nexus|local\s+model|ai\s+engine|this\s+app|my\s+ram|my\s+cpu|headroom|running\s+now)\b",
+    r"\b(?:nexusblob|nexus|local\s+model|ai\s+engine|this\s+app|my\s+ram|my\s+cpu|headroom|running\s+now)\b",
     re.IGNORECASE,
 )
 
@@ -304,7 +304,7 @@ async def _format_intent_answer(
     m = resource_mgr.sample_metrics()
     about_txt = _read_about_nexus_text()
     reply = (
-        f"NEXUS v1.5.0\n"
+        f"NexusBlob v1.5.0\n"
         f"{about_txt}\n"
         f"Active Engine: {status.get('active_display_name')} · "
         f"Headroom: {m.get('ram_available_gb', '?')} GB RAM free, CPU {m.get('cpu_percent', '?')}%."
